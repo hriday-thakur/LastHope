@@ -14,9 +14,9 @@ from utils.groq_client import generate_response
 # -----------------------------------------------------------------------------
 # Configuration & Output Budget
 # -----------------------------------------------------------------------------
-# 1200 output tokens provides ample room for a complete 7-section audit report
-# while reserving only 1,200 tokens upfront against Groq's 8,000 TPM limit.
-P3_DEFAULT_MAX_TOKENS = 1200
+# 2000 output tokens provides ample headroom for a complete 7-section audit report
+# while keeping the compact request payload well below Groq's 8,000 TPM limit.
+P3_DEFAULT_MAX_TOKENS = 2000
 
 # -----------------------------------------------------------------------------
 # System Prompt: Defines Auditor Persona, Rules, and Output Schema

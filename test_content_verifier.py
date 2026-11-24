@@ -161,8 +161,8 @@ MOCK_P3_REPORT = """# 🛡️ Content Verification & Fact-Check Report
 
 
 def test_p3_default_max_tokens():
-    """Verify that verify_content passes max_tokens=1200 by default."""
-    print("Testing P3 default max_tokens=1200...")
+    """Verify that verify_content passes max_tokens=2000 by default."""
+    print("Testing P3 default max_tokens=2000...")
     with patch("prompts.content_verifier.generate_response") as mock_gen:
         mock_gen.return_value = MOCK_P3_REPORT
         result = verify_content(
@@ -173,10 +173,10 @@ def test_p3_default_max_tokens():
 
         assert mock_gen.called, "generate_response was not called"
         call_kwargs = mock_gen.call_args[1]
-        assert call_kwargs.get("max_tokens") == 1200, f"Expected max_tokens=1200, got {call_kwargs.get('max_tokens')}"
-        assert P3_DEFAULT_MAX_TOKENS == 1200, f"Expected P3_DEFAULT_MAX_TOKENS=1200, got {P3_DEFAULT_MAX_TOKENS}"
+        assert call_kwargs.get("max_tokens") == 2000, f"Expected max_tokens=2000, got {call_kwargs.get('max_tokens')}"
+        assert P3_DEFAULT_MAX_TOKENS == 2000, f"Expected P3_DEFAULT_MAX_TOKENS=2000, got {P3_DEFAULT_MAX_TOKENS}"
         assert result == MOCK_P3_REPORT
-    print("  [PASS] P3 passes max_tokens=1200 by default")
+    print("  [PASS] P3 passes max_tokens=2000 by default")
 
 
 def test_p3_max_tokens_override():
@@ -278,7 +278,7 @@ def test_request_budget_well_below_tpm_limit():
     print(f" -> Total request budget: ~{total_request} tokens (Limit: 8,000 TPM)")
 
     assert total_request < 6000, f"Request budget {total_request} is too close to 8,000 TPM limit"
-    assert P3_DEFAULT_MAX_TOKENS == 1200
+    assert P3_DEFAULT_MAX_TOKENS == 2000
     print("  [PASS] Total P3 request budget is well below 8,000 TPM limit (~40%+ headroom)")
 
 

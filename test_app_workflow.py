@@ -213,7 +213,7 @@ def run_workflow_test():
         )
         assert mock_gen_p3.called
         kwargs_p3 = mock_gen_p3.call_args[1]
-        assert kwargs_p3.get("max_tokens") == 1200, "P3 must pass max_tokens=1200"
+        assert kwargs_p3.get("max_tokens") == 2000, "P3 must pass max_tokens=2000"
 
     print(f" -> P3 Audit Report received ({len(p3_report)} characters)")
     assert "PASS" in p3_report
