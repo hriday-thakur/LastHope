@@ -161,8 +161,8 @@ MOCK_P3_REPORT = """# 🛡️ Content Verification & Fact-Check Report
 
 
 def test_p3_default_max_tokens():
-    """Verify that verify_content passes max_tokens=2000 by default."""
-    print("Testing P3 default max_tokens=2000...")
+    """Verify that verify_content passes max_tokens=2200 by default."""
+    print("Testing P3 default max_tokens=2200...")
     with patch("prompts.content_verifier.generate_response") as mock_gen:
         mock_gen.return_value = MOCK_P3_REPORT
         result = verify_content(
@@ -173,10 +173,10 @@ def test_p3_default_max_tokens():
 
         assert mock_gen.called, "generate_response was not called"
         call_kwargs = mock_gen.call_args[1]
-        assert call_kwargs.get("max_tokens") == 2000, f"Expected max_tokens=2000, got {call_kwargs.get('max_tokens')}"
-        assert P3_DEFAULT_MAX_TOKENS == 2000, f"Expected P3_DEFAULT_MAX_TOKENS=2000, got {P3_DEFAULT_MAX_TOKENS}"
+        assert call_kwargs.get("max_tokens") == 2200, f"Expected max_tokens=2200, got {call_kwargs.get('max_tokens')}"
+        assert P3_DEFAULT_MAX_TOKENS == 2200, f"Expected P3_DEFAULT_MAX_TOKENS=2200, got {P3_DEFAULT_MAX_TOKENS}"
         assert result == MOCK_P3_REPORT
-    print("  [PASS] P3 passes max_tokens=2000 by default")
+    print("  [PASS] P3 passes max_tokens=2200 by default")
 
 
 def test_p3_max_tokens_override():
@@ -278,7 +278,7 @@ def test_request_budget_well_below_tpm_limit():
     print(f" -> Total request budget: ~{total_request} tokens (Limit: 8,000 TPM)")
 
     assert total_request < 6000, f"Request budget {total_request} is too close to 8,000 TPM limit"
-    assert P3_DEFAULT_MAX_TOKENS == 2000
+    assert P3_DEFAULT_MAX_TOKENS == 2200
     print("  [PASS] Total P3 request budget is well below 8,000 TPM limit (~40%+ headroom)")
 
 
@@ -381,6 +381,30 @@ def test_truncation_error_propagation():
     print("  [PASS] OutputTruncatedError propagates cleanly without marking partial output as success")
 
 
+def test_oversized_p3_payload_batching():
+    """Verify that oversized P3 payloads split into batches and merge complete results."""
+    print("Testing oversized P3 payload batching...")
+    # Build an 18-page lecture (~22,000 chars) that would exceed 8,000 TPM in a single call
+    pages = [f"--- [Page {i}] ---\n" + ("Concept detail and formula X = Y + Z. " * 35) for i in range(1, 19)]
+    oversized_lecture = "\n\n".join(pages)
+    p1_notes = "\n".join([f"## 2. Topic-by-Topic Breakdown\n### Module {i} [Page {i}]\n- Core Concept: Concept {i}." for i in range(1, 19)])
+
+    with patch("prompts.content_verifier.generate_response") as mock_gen:
+        mock_gen.return_value = MOCK_P3_REPORT
+        merged = verify_content(
+            lecture_text=oversized_lecture,
+            analysis_text=p1_notes,
+            questions_text=SAMPLE_P2_QUESTIONS,
+        )
+        assert mock_gen.call_count >= 2, f"Expected >= 2 batches for oversized payload, got {mock_gen.call_count}"
+        for call in mock_gen.call_args_list:
+            est_batch_tokens = (len(P3_SYSTEM_PROMPT) + len(call[1]["user_prompt"])) // 4 + call[1]["max_tokens"]
+            assert est_batch_tokens < 8000, f"Batch exceeded 8,000 TPM: {est_batch_tokens}"
+        assert "## 1. Executive Verification Summary" in merged
+        assert "## 7. Final Review Status" in merged
+    print(f"  [PASS] Oversized P3 payload split into {mock_gen.call_count} safe batches and merged cleanly")
+
+
 def run_all_tests():
     print("=" * 65)
     print("RUNNING OFFLINE P3 CONTENT VERIFIER UNIT & REGRESSION TESTS")
@@ -398,6 +422,7 @@ def run_all_tests():
         test_backward_compatible_signatures,
         test_concise_output_directives,
         test_truncation_error_propagation,
+        test_oversized_p3_payload_batching,
     ]
 
     all_passed = True

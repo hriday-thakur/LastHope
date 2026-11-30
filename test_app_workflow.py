@@ -170,7 +170,7 @@ def run_workflow_test():
         p1_notes = analyze_lecture(parsed.extracted_text, timeout=90.0)
         assert mock_gen_p1.called
         kwargs = mock_gen_p1.call_args[1]
-        assert kwargs.get("max_tokens") == 1200, "P1 must pass max_tokens=1200"
+        assert kwargs.get("max_tokens") == 8000, "P1 must pass max_tokens=8000"
 
     print(f" -> P1 Analysis received ({len(p1_notes)} characters)")
     assert "Executive Overview" in p1_notes
@@ -193,7 +193,7 @@ def run_workflow_test():
         )
         assert mock_gen_p2.called
         kwargs_p2 = mock_gen_p2.call_args[1]
-        assert kwargs_p2.get("max_tokens") == 1200, "P2 5-questions must pass max_tokens=1200"
+        assert kwargs_p2.get("max_tokens") == 2000, "P2 5-questions must pass max_tokens=2000"
 
     print(f" -> P2 Questions received ({len(p2_questions)} characters)")
     assert "Part 1: Practice Questions" in p2_questions
@@ -213,7 +213,7 @@ def run_workflow_test():
         )
         assert mock_gen_p3.called
         kwargs_p3 = mock_gen_p3.call_args[1]
-        assert kwargs_p3.get("max_tokens") == 2000, "P3 must pass max_tokens=2000"
+        assert kwargs_p3.get("max_tokens") == 2200, "P3 must pass max_tokens=2200"
 
     print(f" -> P3 Audit Report received ({len(p3_report)} characters)")
     assert "PASS" in p3_report

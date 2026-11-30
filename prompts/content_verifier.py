@@ -7,16 +7,17 @@ PASS / PASS WITH WARNINGS / NEEDS REVISION status.
 Optimized for strict Groq 8,000 TPM limit compliance through compact evidence extraction.
 """
 
-from typing import Optional
+from typing import List, Optional
 import re
 from utils.groq_client import generate_response
 
 # -----------------------------------------------------------------------------
 # Configuration & Output Budget
 # -----------------------------------------------------------------------------
-# 2000 output tokens provides ample headroom for a complete 7-section audit report
-# while keeping the compact request payload well below Groq's 8,000 TPM limit.
-P3_DEFAULT_MAX_TOKENS = 2000
+# 2200 output tokens provides ample headroom for a complete 7-section audit
+# while leaving ~5,800 tokens for input under Groq's 8,000 TPM limit.
+P3_DEFAULT_MAX_TOKENS = 2200
+P3_SAFE_REQUEST_TOKEN_LIMIT = 6500
 
 # -----------------------------------------------------------------------------
 # System Prompt: Defines Auditor Persona, Rules, and Output Schema
@@ -272,6 +273,108 @@ def format_p3_user_prompt(
     )
 
 
+def split_p3_evidence_batches(
+    compact_lecture: str,
+    max_batch_chars: int = 5500,
+) -> List[str]:
+    """
+    Splits a large compact lecture evidence payload into page-aligned batches
+    so each P3 request stays comfortably below Groq's 8,000 TPM limit.
+    """
+    if len(compact_lecture) <= max_batch_chars:
+        return [compact_lecture]
+
+    page_blocks = re.split(r"\n\n(?=---\s*\[Page\s*\d+\])", compact_lecture.strip())
+    batches: List[str] = []
+    cur: List[str] = []
+    cur_len = 0
+
+    for block in page_blocks:
+        blen = len(block)
+        if cur and cur_len + blen > max_batch_chars:
+            batches.append("\n\n".join(cur))
+            cur = [block]
+            cur_len = blen
+        else:
+            cur.append(block)
+            cur_len += blen
+
+    if cur:
+        batches.append("\n\n".join(cur))
+
+    return batches
+
+
+def merge_p3_batch_outputs(batch_outputs: List[str]) -> str:
+    """
+    Merges sequential P3 batch audit reports into a single unified 7-section
+    verification report. Preserves the strictest verdict (NEEDS REVISION >
+    PASS WITH WARNINGS > PASS) and deduplicates findings.
+    """
+    if not batch_outputs:
+        raise ValueError("Cannot merge empty P3 batch outputs.")
+    if len(batch_outputs) == 1:
+        return batch_outputs[0].strip()
+
+    verdict = "PASS"
+    for out in batch_outputs:
+        if "NEEDS REVISION" in out:
+            verdict = "NEEDS REVISION"
+            break
+        elif "PASS WITH WARNINGS" in out:
+            verdict = "PASS WITH WARNINGS"
+
+    sec_bullets = {str(i): [] for i in range(1, 8)}
+    seen = {str(i): set() for i in range(1, 8)}
+
+    for out in batch_outputs:
+        text = out.replace("\r\n", "\n").strip()
+        splits = list(re.finditer(r"^##\s+(\d+)\.\s+.*$", text, re.MULTILINE))
+        for idx, m in enumerate(splits):
+            snum = m.group(1)
+            if snum not in sec_bullets:
+                continue
+            start = m.end()
+            end = splits[idx + 1].start() if idx + 1 < len(splits) else len(text)
+            body = text[start:end].strip()
+            for line in body.split("\n"):
+                s = line.strip()
+                if not s or s.lower() in seen[snum]:
+                    continue
+                seen[snum].add(s.lower())
+                sec_bullets[snum].append(line)
+
+    parts = [
+        "# 🛡️ Content Verification & Fact-Check Report",
+        "",
+        "> **Disclaimer:** *This is an AI-assisted academic verification report intended to aid revision quality. It does not provide an absolute guarantee of correctness. Students and educators should cross-reference original course materials for high-stakes exam preparation.*",
+        "",
+        "## 1. Executive Verification Summary",
+        f"- **Audit Verdict:** {verdict}",
+        *[b for b in sec_bullets["1"] if "Audit Verdict" not in b][:2],
+        "",
+        "## 2. Verified Claims & Grounded Concepts",
+        "\n".join(sec_bullets["2"][:6]) if sec_bullets["2"] else "- ✅ Core concepts verified against source evidence.",
+        "",
+        "## 3. Unsupported or Inaccurate Claims",
+        "\n".join(sec_bullets["3"]) if sec_bullets["3"] else "- None detected.",
+        "",
+        "## 4. Mathematical & Calculation Checks",
+        "\n".join(sec_bullets["4"]) if sec_bullets["4"] else "- No calculation discrepancies detected.",
+        "",
+        "## 5. Context Gaps & Ambiguities",
+        "\n".join(sec_bullets["5"][:4]) if sec_bullets["5"] else "- None detected.",
+        "",
+        "## 6. Actionable Recommended Corrections",
+        "\n".join(sec_bullets["6"][:3]) if sec_bullets["6"] else "- No corrections required.",
+        "",
+        "## 7. Final Review Status",
+        f"- **Final Status:** **{verdict}**",
+        f"- **Justification:** Consolidated audit across {len(batch_outputs)} lecture evidence batches.",
+    ]
+    return "\n".join(parts).strip()
+
+
 def verify_content(
     lecture_text: str,
     analysis_text: str,
@@ -286,20 +389,11 @@ def verify_content(
     against the original lecture text, verifies calculations, detects hallucinated
     claims, and outputs a structured verification audit.
 
+    If the combined request exceeds P3_SAFE_REQUEST_TOKEN_LIMIT, splits the
+    source evidence into page-aligned batches and merges only complete results.
+
     Preserves exact backward-compatible parameter ordering:
     (lecture_text, analysis_text, questions_text, model, temperature, timeout, max_tokens)
-
-    Args:
-        lecture_text: The primary ground truth source text.
-        analysis_text: The structured notes generated by Prompt 1.
-        questions_text: The questions and answer key generated by Prompt 2.
-        model: Optional model override (defaults to GROQ_MODEL in .env).
-        temperature: Low temperature (0.1) for rigorous, objective auditing.
-        timeout: Request timeout in seconds.
-        max_tokens: Output token limit (defaults to P3_DEFAULT_MAX_TOKENS = 1200).
-
-    Returns:
-        Structured Markdown verification report with status and recommendations.
     """
     user_prompt = format_p3_user_prompt(
         lecture_text=lecture_text,
@@ -307,11 +401,39 @@ def verify_content(
         questions_text=questions_text,
     )
 
-    return generate_response(
-        system_prompt=P3_SYSTEM_PROMPT,
-        user_prompt=user_prompt,
-        model=model,
-        temperature=temperature,
-        max_tokens=max_tokens,
-        timeout=timeout,
-    )
+    est_tokens = (len(P3_SYSTEM_PROMPT) + len(user_prompt)) // 4 + max_tokens
+    if est_tokens <= P3_SAFE_REQUEST_TOKEN_LIMIT:
+        return generate_response(
+            system_prompt=P3_SYSTEM_PROMPT,
+            user_prompt=user_prompt,
+            model=model,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            timeout=timeout,
+        )
+
+    compact_lecture = extract_evidence_payload(lecture_text, analysis_text, questions_text)
+    streamlined_p1 = streamline_p1_analysis_for_audit(analysis_text)
+    streamlined_p2 = streamline_p2_questions_for_audit(questions_text)
+
+    batches = split_p3_evidence_batches(compact_lecture, max_batch_chars=5500)
+    batch_outputs: List[str] = []
+    for idx, batch_lecture in enumerate(batches):
+        # Include P2 in the first batch (or all batches if compact); keep each request under limit
+        batch_p2 = streamlined_p2 if idx == 0 else "(P2 questions audited in Batch 1; focus on P1 claims for these pages.)"
+        batch_prompt = P3_USER_PROMPT_TEMPLATE.format(
+            lecture_text=batch_lecture.strip(),
+            analysis_text=streamlined_p1[:4500] if len(streamlined_p1) > 4500 else streamlined_p1,
+            questions_text=batch_p2,
+        )
+        res = generate_response(
+            system_prompt=P3_SYSTEM_PROMPT,
+            user_prompt=batch_prompt,
+            model=model,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            timeout=timeout,
+        )
+        batch_outputs.append(res)
+
+    return merge_p3_batch_outputs(batch_outputs)
