@@ -1,7 +1,7 @@
 """
 Offline unit and integration test suite for Prompt 1 (P1): Lecture Content Analyzer.
 Verifies:
-1. P1 passes explicit max_tokens=2500 by default and preserves overrides.
+1. P1 passes explicit max_tokens=1200 by default and preserves overrides.
 2. All five required sections remain in the P1 system prompt.
 3. Concise-output instructions are present (3-6 thematic modules, 10-15 terms, formulas, citations).
 4. Successful P1 output is saved and marked as complete analysis.
@@ -102,18 +102,18 @@ MOCK_COMPLETE_P1_OUTPUT = """# 📚 Lecture Revision Notes: Cache Memory & Memor
 
 
 def test_p1_default_max_tokens():
-    """Verify that analyze_lecture passes max_tokens=2500 by default."""
-    print("Testing P1 default max_tokens=2500...")
+    """Verify that analyze_lecture passes max_tokens=1200 by default."""
+    print("Testing P1 default max_tokens=1200...")
     with patch("prompts.lecture_analyzer.generate_response") as mock_gen:
         mock_gen.return_value = MOCK_COMPLETE_P1_OUTPUT
         result = analyze_lecture(SAMPLE_LECTURE_TEXT)
 
         assert mock_gen.called, "generate_response was not called"
         call_kwargs = mock_gen.call_args[1]
-        assert call_kwargs.get("max_tokens") == 2500, f"Expected max_tokens=2500, got {call_kwargs.get('max_tokens')}"
-        assert P1_DEFAULT_MAX_TOKENS == 2500, f"Expected P1_DEFAULT_MAX_TOKENS=2500, got {P1_DEFAULT_MAX_TOKENS}"
+        assert call_kwargs.get("max_tokens") == 1200, f"Expected max_tokens=1200, got {call_kwargs.get('max_tokens')}"
+        assert P1_DEFAULT_MAX_TOKENS == 1200, f"Expected P1_DEFAULT_MAX_TOKENS=1200, got {P1_DEFAULT_MAX_TOKENS}"
         assert result == MOCK_COMPLETE_P1_OUTPUT
-    print("  [PASS] P1 passes max_tokens=2500 by default")
+    print("  [PASS] P1 passes max_tokens=1200 by default")
 
 
 def test_p1_max_tokens_override():
