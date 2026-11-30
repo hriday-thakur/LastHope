@@ -129,26 +129,26 @@ def test_p1_analysis_passed_correctly():
 
 
 def test_dynamic_token_budgets():
-    """Verifies that max_tokens scales dynamically based on question volume (5->1200, 10->2048, 15->2800)."""
-    assert calculate_p2_max_tokens(5) == 1200
-    assert calculate_p2_max_tokens(10) == 2048
-    assert calculate_p2_max_tokens(15) == 2800
+    """Verifies that max_tokens scales dynamically based on question volume (5->2000, 10->3500, 15->4500)."""
+    assert calculate_p2_max_tokens(5) == 2000
+    assert calculate_p2_max_tokens(10) == 3500
+    assert calculate_p2_max_tokens(15) == 4500
 
     # Test through generate_questions with patch
     with patch("prompts.question_generator.generate_response", return_value=SAMPLE_P2_OUTPUT) as mock_gen:
-        # 5 questions -> 1200
+        # 5 questions -> 2000
         generate_questions(analysis_text=SAMPLE_P1_ANALYSIS, num_questions=5)
-        assert mock_gen.call_args[1].get("max_tokens") == 1200
+        assert mock_gen.call_args[1].get("max_tokens") == 2000
 
-        # 10 questions -> 2048
+        # 10 questions -> 3500
         generate_questions(analysis_text=SAMPLE_P1_ANALYSIS, num_questions=10)
-        assert mock_gen.call_args[1].get("max_tokens") == 2048
+        assert mock_gen.call_args[1].get("max_tokens") == 3500
 
-        # 15 questions -> 2800
+        # 15 questions -> 4500
         generate_questions(analysis_text=SAMPLE_P1_ANALYSIS, num_questions=15)
-        assert mock_gen.call_args[1].get("max_tokens") == 2800
+        assert mock_gen.call_args[1].get("max_tokens") == 4500
 
-    print(" [PASS] test_dynamic_token_budgets (5->1200, 10->2048, 15->2800)")
+    print(" [PASS] test_dynamic_token_budgets (5->2000, 10->3500, 15->4500)")
 
 
 def test_custom_max_tokens_override():

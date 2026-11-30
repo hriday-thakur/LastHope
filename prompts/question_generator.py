@@ -22,17 +22,17 @@ class IncompleteQuestionSetError(ValueError):
 def calculate_p2_max_tokens(num_questions: int) -> int:
     """
     Dynamically scales max_tokens based on requested question volume:
-    - 5 questions: 1200 tokens
-    - 10 questions: 2048 tokens
-    - 15 questions: 2800 tokens
+    - 5 questions: 2000 tokens
+    - 10 questions: 3500 tokens
+    - 15 questions: 4500 tokens
     """
     count = int(num_questions)
     if count <= 5:
-        return 1200
+        return 2000
     elif count <= 10:
-        return 2048
+        return 3500
     else:
-        return 2800
+        return 4500
 
 
 # -----------------------------------------------------------------------------
