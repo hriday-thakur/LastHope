@@ -28,7 +28,7 @@ from utils.groq_client import (
     APIRequestTimeoutError,
     OutputTruncatedError,
 )
-from prompts.lecture_analyzer import analyze_lecture
+from prompts.lecture_analyzer import analyze_lecture, P1_DEFAULT_MAX_TOKENS
 from prompts.question_generator import (
     generate_questions,
     MissingAnalysisError,
@@ -292,6 +292,7 @@ with tab_analysis:
                     with st.spinner("PROCESSING: ANALYZING LECTURE NOTES & EXTRACTING CORE CONCEPTS..."):
                         p1_result = analyze_lecture(
                             st.session_state.parsed_doc.extracted_text,
+                            max_tokens=P1_DEFAULT_MAX_TOKENS,
                             timeout=120.0,
                         )
                         st.session_state.p1_analysis = p1_result
@@ -308,13 +309,13 @@ with tab_analysis:
                     st.session_state.p3_verification = None
                     if not st.session_state.p1_partial_content.strip():
                         st.error(
-                            "GENERATION TRUNCATED: The model reached its maximum token limit (2,500 tokens) "
+                            f"GENERATION TRUNCATED: The model reached its maximum token limit ({P1_DEFAULT_MAX_TOKENS:,} tokens) "
                             "before completing output, and no partial content was returned. "
                             "Please split the lecture material into smaller sections or chapters before analyzing."
                         )
                     else:
                         st.warning(
-                            "GENERATION INCOMPLETE (TRUNCATED): The model reached its maximum token limit (2,500 tokens). "
+                            f"GENERATION INCOMPLETE (TRUNCATED): The model reached its maximum token limit ({P1_DEFAULT_MAX_TOKENS:,} tokens). "
                             "Partial notes are displayed below for review, but Stage 03 (Practice Questions) remains disabled "
                             "until a complete analysis is generated. Please split the lecture into smaller sections."
                         )

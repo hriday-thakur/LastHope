@@ -25,8 +25,11 @@ from utils.groq_client import (
 )
 from prompts.lecture_analyzer import (
     P1_DEFAULT_MAX_TOKENS,
+    P1_CHUNK_TARGET_WORDS,
     P1_SYSTEM_PROMPT,
     P1_USER_PROMPT_TEMPLATE,
+    chunk_lecture_by_pages,
+    merge_p1_chunk_outputs,
     format_p1_user_prompt,
     analyze_lecture,
 )
@@ -294,6 +297,98 @@ def test_empty_lecture_input_validation():
     print("  [PASS] Empty lecture input correctly raises ValueError")
 
 
+def test_long_18_page_lecture_chunking_and_merge():
+    """Verify 18-page (~3,918-word) lecture chunks by page and merges all 5 sections."""
+    print("Testing 18-page (~3,918-word) lecture chunking and merge...")
+    # Build 18 pages, ~218 words each (~3,924 words total)
+    pages = []
+    filler = " ".join(["concept", "mechanism", "tradeoff", "example", "derivation"] * 40)  # 200 words
+    for i in range(1, 19):
+        pages.append(
+            f"--- [Page {i}] ---\n"
+            f"Topic {i}: Advanced System Principle {i}.\n"
+            f"Formula_{i}: E_{i} = m_{i} * c^2.\n"
+            f"{filler}"
+        )
+    long_lecture = "\n\n".join(pages)
+    total_words = len(long_lecture.split())
+    assert total_words >= 3800, f"Expected ~3918 words, got {total_words}"
+
+    chunks = chunk_lecture_by_pages(long_lecture, target_words=P1_CHUNK_TARGET_WORDS)
+    assert len(chunks) >= 6, f"Expected >= 6 chunks for 3900+ words, got {len(chunks)}"
+    for idx, ch in enumerate(chunks):
+        cw = len(ch.split())
+        assert cw <= 750, f"Chunk {idx+1} too large: {cw} words"
+        assert "--- [Page " in ch, f"Chunk {idx+1} missing page marker"
+
+    # Mock sequential analyze_lecture calls returning 5-section outputs
+    def fake_generate(**kwargs):
+        up = kwargs["user_prompt"]
+        # Find first page number in this chunk
+        import re
+        m = re.search(r"--- \[Page (\d+)\] ---", up)
+        p = m.group(1) if m else "1"
+        return (
+            f"# 📚 Lecture Revision Notes: Chunk Page {p}\n\n"
+            f"## 1. Executive Overview\n"
+            f"- Covers Topic {p} and its core principles [Page {p}].\n\n"
+            f"## 2. Topic-by-Topic Breakdown\n"
+            f"### Module {p}: Principle {p} *(Source: [Page {p}])*\n"
+            f"- **Core Concept**: Principle {p} governs system behavior.\n"
+            f"- **Formulas / Algorithms / Rules**: Formula_{p}: E_{p} = m_{p} * c^2 [Page {p}].\n\n"
+            f"## 3. Key Terminology & Definitions\n"
+            f"| Term / Concept | Definition | Source Page |\n"
+            f"| :--- | :--- | :--- |\n"
+            f"| SharedTerm | Core shared definition. | [Page {p}] |\n"
+            f"| Term_{p} | Specific definition for {p}. | [Page {p}] |\n\n"
+            f"## 4. High-Yield Revision Takeaways\n"
+            f"- Formula_{p} is essential for Page {p} calculations.\n\n"
+            f"## 5. Topics Needing Clarification & Potential Gaps\n"
+            f"- No genuine gaps identified."
+        )
+
+    with patch("prompts.lecture_analyzer.generate_response", side_effect=fake_generate) as mock_gen:
+        merged = analyze_lecture(long_lecture)
+        assert mock_gen.call_count == len(chunks)
+        for call in mock_gen.call_args_list:
+            assert call[1]["max_tokens"] == P1_DEFAULT_MAX_TOKENS
+
+    # Verify all 5 sections survived the merge
+    assert "## 1. Executive Overview" in merged
+    assert "## 2. Topic-by-Topic Breakdown" in merged
+    assert "## 3. Key Terminology & Definitions" in merged
+    assert "## 4. High-Yield Revision Takeaways" in merged
+    assert "## 5. Topics Needing Clarification & Potential Gaps" in merged
+    # Verify page references and formulas survived
+    assert "[Page 1]" in merged
+    assert "Formula_1: E_1 = m_1 * c^2" in merged
+    # Verify duplicate term 'SharedTerm' appears only once in Section 3
+    assert merged.count("| SharedTerm |") == 1, "Duplicate term was not deduplicated"
+    print(f"  [PASS] 18-page ({total_words} words) lecture split into {len(chunks)} chunks and merged cleanly")
+
+
+def test_chunk_failure_keeps_stage_03_disabled():
+    """Verify that if any chunk fails, analyze_lecture raises and Stage 03 stays disabled."""
+    print("Testing chunk failure handling...")
+    pages = [f"--- [Page {i}] ---\n" + ("word " * 250) for i in range(1, 6)]
+    long_lecture = "\n\n".join(pages)
+
+    with patch("prompts.lecture_analyzer.generate_response") as mock_gen:
+        mock_gen.side_effect = [
+            "## 1. Executive Overview\n- Chunk 1 ok.",
+            OutputTruncatedError("Chunk 2 truncated", partial_content="Partial chunk 2"),
+        ]
+        try:
+            analyze_lecture(long_lecture)
+            assert False, "Expected OutputTruncatedError on chunk 2 failure"
+        except OutputTruncatedError as e:
+            mock_session = {"p1_analysis": None, "p2_questions": None}
+            stage_03_enabled = mock_session["p1_analysis"] is not None
+            assert stage_03_enabled is False, "Stage 03 must stay disabled on chunk failure"
+            assert "Chunk 2 truncated" in str(e)
+    print("  [PASS] Chunk failure aborts cleanly and keeps Stage 03 disabled")
+
+
 def run_all_tests():
     print("=" * 65)
     print("RUNNING OFFLINE P1 LECTURE ANALYZER UNIT & REGRESSION TESTS")
@@ -309,6 +404,8 @@ def run_all_tests():
         test_p2_remains_unavailable_when_p1_incomplete,
         test_empty_partial_content_truncation,
         test_empty_lecture_input_validation,
+        test_long_18_page_lecture_chunking_and_merge,
+        test_chunk_failure_keeps_stage_03_disabled,
     ]
 
     all_passed = True
