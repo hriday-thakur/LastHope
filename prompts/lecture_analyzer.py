@@ -11,7 +11,7 @@ from utils.groq_client import generate_response
 # -----------------------------------------------------------------------------
 # System Prompt: Defines Persona, Rules, Grounding, and Output Format
 # -----------------------------------------------------------------------------
-P1_DEFAULT_MAX_TOKENS = 1200
+P1_DEFAULT_MAX_TOKENS = 8000
 P1_CHUNK_TARGET_WORDS = 600
 P1_SINGLE_PASS_MAX_WORDS = 800
 
