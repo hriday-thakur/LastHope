@@ -291,6 +291,30 @@ def test_output_structure_requirements():
     print(" [PASS] test_output_structure_requirements")
 
 
+def test_mcq_option_letter_mismatch_correction():
+    """Verifies that a mismatched MCQ option letter in Part 2 is deterministically corrected."""
+    mismatched_output = """## Part 1: Practice Questions
+
+### Section A: Multiple-Choice Questions
+1. [Page 2] What is AMAT when Hit_Time = 2 cycles, Miss_Rate = 0.05, Miss_Penalty = 100 cycles?
+   - A) 5 cycles
+   - B) 7 cycles
+   - C) 10 cycles
+   - D) 12 cycles
+
+## Part 2: Complete Answer Key & Explanations
+
+1. **Correct Answer: A**
+   - **Explanation:** AMAT = 2 + (0.05 * 100) = 7 cycles.
+   - **Source:** [Page 2]
+"""
+    with patch("prompts.question_generator.generate_response", return_value=mismatched_output):
+        fixed = generate_questions(analysis_text=SAMPLE_P1_ANALYSIS, num_questions=5)
+        assert "**Correct Answer: B**" in fixed, f"Expected Correct Answer: B, got:\n{fixed}"
+        assert "**Correct Answer: A**" not in fixed
+    print(" [PASS] test_mcq_option_letter_mismatch_correction")
+
+
 def run_all_offline_tests() -> bool:
     print("=" * 60)
     print("RUNNING P2 QUESTION GENERATOR OFFLINE TEST SUITE")
@@ -307,6 +331,7 @@ def run_all_offline_tests() -> bool:
         test_missing_or_empty_analysis_handling()
         test_backward_compatible_signatures()
         test_output_structure_requirements()
+        test_mcq_option_letter_mismatch_correction()
         print("=" * 60)
         print("ALL P2 OFFLINE TESTS PASSED (0 LIVE API CALLS MADE)")
         print("=" * 60)

@@ -5,7 +5,8 @@ with difficulty ratings, page references, and an unspoilered answer key based on
 the structured P1 lecture analysis as the primary ground truth.
 """
 
-from typing import Optional
+from typing import Dict, Optional
+import re
 from utils.groq_client import generate_response, OutputTruncatedError
 
 
@@ -204,4 +205,108 @@ def generate_questions(
             "The generation was incomplete. Please try generating with a smaller question volume."
         )
 
-    return response
+    return validate_and_fix_mcq_answer_keys(response)
+
+
+def validate_and_fix_mcq_answer_keys(response: str) -> str:
+    """
+    Deterministically validates MCQ option letters in Part 2 against Part 1 options.
+    If an answer key declares option letter X, but the explanation text uniquely
+    matches a different Part 1 option value Y (and not X's value), corrects the
+    declared option letter to Y.
+    """
+    if "## Part 2" not in response:
+        return response
+
+    part1, part2 = response.split("## Part 2", 1)
+
+    # Parse Part 1 MCQ options by question number
+    mcq_options: Dict[str, Dict[str, str]] = {}
+    q_blocks = re.split(r"(?m)^(?:\s*\d+\.|\s*#{3,4}\s*Question\s+\d+)\s*", part1)
+    q_nums = re.findall(r"(?m)^(?:\s*(\d+)\.|\s*#{3,4}\s*Question\s+(\d+))\s*", part1)
+    for idx, (n1, n2) in enumerate(q_nums):
+        q_num = n1 or n2
+        block = q_blocks[idx + 1] if idx + 1 < len(q_blocks) else ""
+        opts: Dict[str, str] = {}
+        for opt_m in re.finditer(r"(?m)^\s*[-\*]?\s*([A-D])\)\s*(.+)$", block):
+            opts[opt_m.group(1).upper()] = opt_m.group(2).strip()
+        if opts:
+            mcq_options[q_num] = opts
+
+    if not mcq_options:
+        return response
+
+    # Check and fix Part 2 answer blocks
+    def fix_answer_block(match: re.Match) -> str:
+        header = match.group(1)
+        q_num = match.group(2)
+        body = match.group(3)
+        if q_num not in mcq_options:
+            return match.group(0)
+
+        opts = mcq_options[q_num]
+        ans_m = re.search(r"(\*\*Correct Answer:\s*)([A-D])(\b|\*\*)", body, re.IGNORECASE)
+        if not ans_m:
+            return match.group(0)
+
+        declared = ans_m.group(2).upper()
+        if declared not in opts:
+            return match.group(0)
+
+        body_lower = body.lower()
+        declared_val = opts[declared].lower()
+        if declared_val in body_lower:
+            return match.group(0)
+
+        # Find if exactly one other option's exact value appears in the explanation
+        matching_letters = [
+            letter for letter, val in opts.items()
+            if letter != declared and val and val.lower() in body_lower
+        ]
+        if len(matching_letters) == 1:
+            correct_letter = matching_letters[0]
+            fixed_body = (
+                body[:ans_m.start(2)]
+                + correct_letter
+                + body[ans_m.end(2):]
+            )
+            return header + fixed_body
+        return match.group(0)
+
+    fixed_part2 = re.sub(
+        r"(?ms)(^(?:\s*(\d+)\.\s*\*\*Correct Answer:|\s*#{3,4}\s*Question\s+(\d+)\b))(.*?)(?=^(?:\s*\d+\.\s*\*\*Correct Answer:|\s*#{3,4}\s*Question\s+\d+\b)|\Z)",
+        lambda m: fix_answer_block_wrapper(m, mcq_options),
+        part2,
+    )
+    return part1 + "## Part 2" + fixed_part2
+
+
+def fix_answer_block_wrapper(match: re.Match, mcq_options: Dict[str, Dict[str, str]]) -> str:
+    header = match.group(1)
+    q_num = match.group(2) or match.group(3)
+    body = match.group(4)
+    if not q_num or q_num not in mcq_options:
+        return match.group(0)
+
+    opts = mcq_options[q_num]
+    full_block = header + body
+    ans_m = re.search(r"(\*\*Correct Answer:\s*)([A-D])(\b|\*\*)", full_block, re.IGNORECASE)
+    if not ans_m:
+        return match.group(0)
+
+    declared = ans_m.group(2).upper()
+    if declared not in opts:
+        return match.group(0)
+
+    body_lower = full_block.lower()
+    if opts[declared].lower() in body_lower:
+        return match.group(0)
+
+    matching_letters = [
+        letter for letter, val in opts.items()
+        if letter != declared and val and val.lower() in body_lower
+    ]
+    if len(matching_letters) == 1:
+        correct_letter = matching_letters[0]
+        return full_block[:ans_m.start(2)] + correct_letter + full_block[ans_m.end(2):]
+    return match.group(0)
