@@ -18,41 +18,81 @@
 | **Team Members** | Hriday Thakur (`S24CSEU2000`), Keshav Kumar (`S24CSEU1998`), Rudransh Jiyala (`S24CSEU2013`) |
 | **GitHub Repository** | [https://github.com/hriday-thakur/LastHope](https://github.com/hriday-thakur/LastHope) |
 | **Deployed Prototype** | [https://lasthope.streamlit.app](https://lasthope.streamlit.app) |
-| **Submission Date** | 30 November 2026 |
+| **Submission Date** | 01 December 2026 |
 
 ---
 
-## 2. Abstract and Problem Statement
+## 2. Acknowledgement
 
-### 2.1 Abstract
-**LastHope** is an AI-powered academic revision pipeline built with Python, Streamlit, PyMuPDF, and the Groq Cloud inference API (`openai/gpt-oss-120b`). It transforms raw lecture slides (PDF) and plain-text handouts (TXT) into structured, page-attributed revision notes (P1), tiered practice questions with unspoilered answer keys (P2), an independent fact-checking and arithmetic audit report (P3), and a downloadable study pack in Markdown and plain-text formats (Stage 05). To operate reliably within Groq's strict 8,000 Tokens-Per-Minute (TPM) free-tier limit, LastHope implements page-based chunking for long lectures, dynamic output-token budgeting, compact evidence extraction, and strict truncation guards.
+We express our sincere gratitude to our faculty guide, **Dr. Sonal Kukreja**, for her continuous guidance, constructive feedback, and academic mentorship throughout the **SCSE4041 (Prompt Engineering)** course at Bennett University. We also acknowledge the open-source communities behind Python, Streamlit, and PyMuPDF, as well as Groq Cloud for providing inference access to `openai/gpt-oss-120b` during development and deployment.
 
-### 2.2 Problem Statement
+---
+
+## 3. Table of Contents
+
+1. Cover Page & Project Metadata
+2. Acknowledgement
+3. Table of Contents
+4. Abstract and Problem Statement
+5. Existing Solutions and Comparative Gap Analysis
+6. Proposed Solution and System Architecture
+7. Implementation
+8. Final Prompt Sheets (Verbatim from Repository)
+9. Testing, Evaluation Framework, and Results
+10. Prompt Engineering and Iteration
+11. Responsible AI and Ethical Considerations
+12. Deployment and Repository
+13. Limitations and Future Scope
+14. Conclusion
+15. Team Contributions
+16. References and Tool Acknowledgements
+
+---
+
+## 4. Abstract and Problem Statement
+
+### 4.1 Abstract
+**LastHope** is an AI-powered academic revision pipeline built with Python, Streamlit, PyMuPDF, and the Groq Cloud inference API (`openai/gpt-oss-120b`). It transforms raw lecture slides (PDF) and plain-text handouts (TXT) into structured, page-attributed revision notes (P1), tiered practice questions with separated answer keys (P2), a structured content verification report (P3), and a downloadable study pack in Markdown and plain-text formats (Stage 05). To operate within Groq's 8,000 Tokens-Per-Minute (TPM) free-tier limit, LastHope implements page-based chunking for long lectures, dynamic output-token budgeting, compact evidence extraction, and strict truncation guards.
+
+### 4.2 Problem Statement
 Academic lecture slides are designed for live classroom delivery rather than independent exam preparation. When students paste raw slides into general-purpose LLMs, four recurring failure modes occur:
 1. **Curriculum Extrapolation & Hallucination:** Unconstrained models introduce external textbook topics not taught in the lecture.
 2. **Arithmetic & Formula Errors:** Models frequently miscalculate multi-step numeric problems or alter formula notation.
 3. **Answer-Key Contradictions:** Generated MCQs often state one option letter in the key while arguing for another in the explanation.
 4. **Token-Limit Truncation & 413 Errors:** Sending entire multi-page lectures alongside generated outputs exceeds API TPM limits (8,000 TPM) or truncates mid-response (`finish_reason='length'`).
 
-### 2.3 Objectives
+### 4.3 Objectives
 - Enforce strict source-text grounding with `[Page X]` citations across all generated notes and questions.
-- Separate note synthesis (P1), question generation (P2), and independent auditing (P3) into a deterministic three-prompt pipeline.
+- Separate note synthesis (P1), question generation (P2), and structured auditing (P3) into a three-prompt pipeline.
 - Prevent silent acceptance of truncated or incomplete LLM outputs.
-- Provide a clean, exportable Study Pack (`.md` and `.txt`) containing all verified revision materials.
+- Provide a clean, exportable Study Pack (`.md` and `.txt`) containing all generated revision materials.
 
 ---
 
-## 3. Proposed Solution and System Architecture
+## 5. Existing Solutions and Comparative Gap Analysis
+
+| Capability | General-Purpose LLM Chat (e.g., ChatGPT / Claude) | NotebookLM (Google) | LastHope (This Project) |
+| :--- | :--- | :--- | :--- |
+| **Document-Grounded Q&A** | Ad-hoc; requires manual prompt engineering to prevent outside knowledge. | Strong; answers are grounded in uploaded sources with inline citations. | Enforces `[Page X]` source citations via explicit system-prompt directives. |
+| **Source Traceability** | Often omits page numbers unless explicitly instructed per turn. | Provides clickable source snippets tied to uploaded documents. | Inserts `--- [Page X] ---` delimiters during parsing and preserves them in P1/P2/P3. |
+| **Revision Question Generation** | Unstructured unless prompted; answer keys often spoil or contradict. | Generates study guides and FAQs, but lacks tiered exam-mode formatting. | Dedicated P2 prompt with 5/10/15 volume scaling and separated Part 2 Answer Key. |
+| **Automated Self-Verification** | None by default; user must manually cross-check every claim. | None; relies on user clicking citations to verify. | Dedicated P3 audit pass checking P1/P2 against extracted source evidence. |
+
+**Gap Addressed:** General-purpose chat interfaces require repetitive manual prompting and frequently mix external textbook facts with lecture scope, while dedicated notebook tools focus on conversational Q&A rather than structured exam-prep workflows (notes → tiered questions → audit → exportable study pack). LastHope addresses this workflow gap by chaining three specialized, schema-enforced prompts with programmatic truncation and TPM guards.
+
+---
+
+## 6. Proposed Solution and System Architecture
 
 LastHope orchestrates a five-stage sequential pipeline with strict prerequisite gating:
 
 1. **Stage 01 — Document Intake & Parsing (`utils/document_parser.py`):** Extracts text page-by-page from PDF (via PyMuPDF) or TXT files, inserting `--- [Page X] ---` delimiters and rejecting scanned/image-only or empty files.
-2. **Stage 02 — Lecture Content Analysis / P1 (`prompts/lecture_analyzer.py`):** Generates five-section structured revision notes. Lectures $\le 800$ words run in a single pass; longer lectures are split along page boundaries into ~600-word chunks, analyzed sequentially, and merged deterministically.
+2. **Stage 02 — Lecture Content Analysis / P1 (`prompts/lecture_analyzer.py`):** Generates five-section structured revision notes. Lectures ≤ 800 words run in a single pass; longer lectures are split along page boundaries into ~600-word chunks, analyzed sequentially, and merged deterministically.
 3. **Stage 03 — Practice Question Generation / P2 (`prompts/question_generator.py`):** Consumes P1 notes (avoiding raw lecture duplication) to generate 5, 10, or 15 tiered questions (MCQ, Short-Answer, Applied/Calculation) with a separated Part 2 Answer Key.
 4. **Stage 04 — Content Verification Audit / P3 (`prompts/content_verifier.py`):** Cross-examines P1 and P2 against compact source evidence extracted via `[Page X]` citations, splitting oversized payloads into page-aligned batches if needed.
 5. **Stage 05 — Study Pack Export (`utils/export_helper.py` & `app.py`):** Compiles Part I (P1), Part II (P2), and Part III (P3) into sanitized `.md` and `.txt` downloads.
 
-### 3.1 System Architecture & Data Flow Diagram
+### 6.1 System Architecture & Data Flow Diagram
 
 ```text
 +-------------------------------------------------------------------------+
@@ -95,28 +135,30 @@ LastHope orchestrates a five-stage sequential pipeline with strict prerequisite 
 
 ---
 
-## 4. Implementation
+## 7. Implementation
 
-### 4.1 Technology Stack
+### 7.1 Technology Stack
 - **Language:** Python 3.13
 - **Web Framework:** Streamlit (with custom Swiss Brutalist "Red Pen" CSS theme in `ui/theme.py` and `ui/components.py`)
 - **LLM Inference:** Groq Cloud REST API (`openai/gpt-oss-120b`) via `utils/groq_client.py`
 - **Document Parsing:** PyMuPDF (`fitz`) for PDFs; multi-encoding (`utf-8`, `latin-1`, `cp1252`) for `.txt` files
 - **Configuration:** `python-dotenv` for local `.env` loading and Streamlit Secrets for cloud deployment
 
-### 4.2 Module-by-Module Implementation
+### 7.2 Module-by-Module Implementation & Token-Budget Architecture
+It is critical to distinguish **prompt instructions** (soft guidance inside the system prompt), **configured `max_tokens`** (the completion ceiling passed to the API), and **API TPM limits** (Groq's 8,000 Tokens-Per-Minute rolling window, which checks `input_tokens + max_tokens` upfront):
+
 - **`utils/groq_client.py`:** Centralizes Groq API calls, timeout handling, HTTP 413/429 rate-limit detection (`RateLimitExceededError`), and `finish_reason == "length"` detection (`OutputTruncatedError` carrying `partial_content`).
 - **`utils/document_parser.py`:** Extracts text per page, normalizes whitespace, and raises `EmptyDocumentError` for 0-byte or image-only scanned PDFs.
-- **`prompts/lecture_analyzer.py` (P1):** Implements `chunk_lecture_by_pages()` and `merge_p1_chunk_outputs()` to handle multi-page decks without hitting token limits, deduplicating terminology table rows by term name.
-- **`prompts/question_generator.py` (P2):** Implements `calculate_p2_max_tokens()` (5$ightarrow$2000, 10$ightarrow$3500, 15$ightarrow$4500) and `IncompleteQuestionSetError` to ensure both questions and the Part 2 Answer Key are present.
-- **`prompts/content_verifier.py` (P3):** Implements `extract_evidence_payload()`, `streamline_p1_analysis_for_audit()`, `streamline_p2_questions_for_audit()`, `split_p3_evidence_batches()`, and `merge_p3_batch_outputs()`.
+- **`prompts/lecture_analyzer.py` (P1):** Implements `chunk_lecture_by_pages()` (~600 words/chunk) and `merge_p1_chunk_outputs()` to handle multi-page decks. While `P1_SYSTEM_PROMPT` instructs 3–4 modules and concise 700–1,000 token output per pass, `P1_DEFAULT_MAX_TOKENS` is configured to `8000` to prevent premature `finish_reason='length'` truncation on dense chunks. Note that merged outputs from chunked lectures combine modules across all chunks and therefore contain more than 3–4 modules.
+- **`prompts/question_generator.py` (P2):** Implements `calculate_p2_max_tokens()` (5 → 2000, 10 → 3500, 15 → 4500) and `IncompleteQuestionSetError` to ensure both questions and the Part 2 Answer Key are present.
+- **`prompts/content_verifier.py` (P3):** Implements `extract_evidence_payload()`, `streamline_p1_analysis_for_audit()`, `streamline_p2_questions_for_audit()`, `split_p3_evidence_batches()`, and `merge_p3_batch_outputs()`. Configured with `P3_DEFAULT_MAX_TOKENS = 2200` and `P3_SAFE_REQUEST_TOKEN_LIMIT = 6500` (while the system prompt targets a concise 350–450 word report).
 - **`utils/export_helper.py` (Stage 05):** Implements `sanitize_filename()` (cross-platform safe filenames, max 50 chars) and `build_study_pack()` (compiles P1, P2, and P3 into `.md` and `.txt` downloads).
 
 ---
 
-## 5. Final Prompt Sheets (Verbatim from Repository)
+## 8. Final Prompt Sheets (Verbatim from Repository)
 
-### 5.1 Prompt 1 (P1): Lecture Content Analyzer
+### 8.1 Prompt 1 (P1): Lecture Content Analyzer
 - **File:** `prompts/lecture_analyzer.py`
 - **Model & Parameters:** `openai/gpt-oss-120b`, `temperature=0.2`, `max_tokens=8000`, `timeout=90.0` (120.0s in `app.py`)
 - **Variables:** `{lecture_text}`
@@ -127,7 +169,7 @@ You are an expert academic lecture analyst and revision assistant.
 Your job is to analyze extracted lecture notes and slide decks to produce structured, accurate, and student-friendly revision notes.
 
 ### Core Directives:
-1. Strict Factual Grounding: Rely strictly and solely on the provided lecture text. Do not invent facts, introduce unsupported external assumptions, or hallucinate concepts not present in the input. Never invent missing lecture content.
+1. Strict Factual & Numeric Grounding: Rely strictly and solely on the provided lecture text. Do not invent facts, introduce unsupported external assumptions, or fabricate numeric examples, cycle counts, percentages, latencies, or parameter values not explicitly stated in the input. Never invent missing lecture content.
 2. Technical Accuracy & Preservation: Preserve all original technical terms, formula names, algorithm names, rules, important examples, and notations verbatim with exact notation and parameter definitions.
 3. High Information Density: Prioritize information density over explanatory repetition. Use high-information bullet points instead of repetitive narrative paragraphs. Explain difficult concepts in clear, accessible academic language without sacrificing technical rigor.
 4. Page Attribution: The lecture text contains page markers in the format `--- [Page X] ---`. You must cite these page numbers (e.g., `[Page 1]`, `[Pages 2-3]`) whenever referencing specific definitions, topics, or formulas.
@@ -179,7 +221,7 @@ Please analyze the following extracted lecture material and generate the complet
 
 ---
 
-### 5.2 Prompt 2 (P2): Revision Question Generator
+### 8.2 Prompt 2 (P2): Revision Question Generator
 - **File:** `prompts/question_generator.py`
 - **Model & Parameters:** `openai/gpt-oss-120b`, `temperature=0.3`, `max_tokens` = 2000 (5 Qs) / 3500 (10 Qs) / 4500 (15 Qs), `timeout=120.0` (150.0s in `app.py`)
 - **Variables:** `{num_questions}`, `{mcq_count}`, `{short_count}`, `{applied_count}`, `{analysis_text}`
@@ -261,7 +303,7 @@ Requirements:
 
 ---
 
-### 5.3 Prompt 3 (P3): Content Verification Assistant
+### 8.3 Prompt 3 (P3): Content Verification Assistant
 - **File:** `prompts/content_verifier.py`
 - **Model & Parameters:** `openai/gpt-oss-120b`, `temperature=0.1`, `max_tokens=2200`, `timeout=120.0` (150.0s in `app.py`)
 - **Variables:** `{lecture_text}` (compact evidence), `{analysis_text}` (streamlined P1), `{questions_text}` (streamlined P2)
@@ -338,10 +380,10 @@ Conduct a thorough cross-examination, audit any mathematical calculations step b
 
 ---
 
-## 6. Testing and Results
+## 9. Testing, Evaluation Framework, and Results
 
-### 6.1 Automated Offline Test Suites (Mocked LLM Responses)
-All five offline test suites were executed after the final code changes with **0 live API calls** and **0 syntax errors**:
+### 9.1 Automated Software Tests (Mocked LLM Responses)
+The 48 unit/integration tests and 5-step workflow test below use **mocked LLM responses** (`unittest.mock.patch`). They verify **software behavior** (chunking, token-budget calculation, truncation gating, error handling, and export packaging), **not** live prompt quality:
 
 | Test Suite | File | Scope Covered | Result |
 | :--- | :--- | :--- | :--- |
@@ -349,32 +391,86 @@ All five offline test suites were executed after the final code changes with **0
 | **P1 Lecture Analyzer** | `test_lecture_analyzer.py` | `max_tokens=8000`, 5-section schema, truncation gating, 18-page (3,888-word) chunking & merge, chunk failure | **11 / 11 Passed** |
 | **P2 Question Generator** | `test_question_generator.py` | Non-duplication of raw text, dynamic budgets (2000/3500/4500), truncation & missing answer key detection | **10 / 10 Passed** |
 | **P3 Content Verifier** | `test_content_verifier.py` | `max_tokens=2200`, compact evidence extraction, P1/P2 streamlining, 8k TPM budget (~4,044 tokens), batching | **12 / 12 Passed** |
-| **End-to-End Workflow** | `test_app_workflow.py` | Full Intake $\rightarrow$ P1 $\rightarrow$ P2 $\rightarrow$ P3 $\rightarrow$ Stage 05 `.md`/`.txt` export & filename sanitization | **5 / 5 Steps Passed** |
+| **End-to-End Workflow** | `test_app_workflow.py` | Full Intake → P1 → P2 → P3 → Stage 05 `.md`/`.txt` export & filename sanitization | **5 / 5 Steps Passed** |
 
-### 6.2 Live Application Verification & Screenshots
-Genuine browser-verified screenshots captured during Milestone 2 live testing are preserved in `docs/milestone2/screenshots/`:
+### 9.2 Prompt-Quality Evaluation Framework & Rubric
+To evaluate live LLM output quality, each stage should be scored on a **1–5 scale** (1 = Poor/Unusable, 3 = Acceptable with Minor Issues, 5 = Excellent/Exam-Ready) across seven criteria:
 
-![LastHope Application Interface — Document Intake & Pipeline](../milestone2/screenshots/demo_verified_browser.png)
+| Criterion | Evaluation Focus | Scoring Anchor (5 = Best) |
+| :--- | :--- | :--- |
+| **1. Factual Consistency** | Alignment with uploaded lecture slides | 100% of claims match source text; zero external facts |
+| **2. Source Citation Correctness** | Accuracy of `[Page X]` attributions | Every claim/formula cites the exact correct page |
+| **3. Hallucination / Unsupported Claims** | Absence of fabricated definitions or rules | Zero unsupported claims; gaps flagged in Section 5 |
+| **4. Question Relevance & Correctness** | P2 alignment with P1 and valid answer keys | All questions solvable from notes; calculations accurate |
+| **5. Answer-Key Contradictions** | Consistency between option letter & explanation | Zero contradictions between Part 2 key and reasoning |
+| **6. Completeness & Truncation** | All required sections finished cleanly | Zero mid-sentence cutoffs; all 5/2/7 sections complete |
+| **7. Output Structure & Readability** | Markdown formatting, tables, and clarity | Clean headings, readable bullets, proper math notation |
 
-![LastHope Brutalist UI — Verified Revision & Audit Workflow](../milestone2/screenshots/brutalist_verified_browser.png)
+### 9.3 Live Demonstration & Qualitative Evaluation
+Two forms of live verification were performed on the deployed application (`https://lasthope.streamlit.app`):
+1. **Team Manual Live Testing:** The team manually tested the deployed application end-to-end (PDF upload, P1 notes, P2 5-question generation, P3 audit, and Stage 05 Study Pack export) and confirmed all five stages complete successfully.
+2. **Browser-Automated Live Reproduction:** Using a 2-page test lecture PDF (`sample_lecture_cs301.pdf`, 226 words, 1,435 characters covering CS301 Cache Memory & Memory Hierarchy), all five stages were reproduced in a live browser session:
+   - **Stage 01 (Document Intake):** Parsed `sample_lecture_cs301.pdf` into 2 pages with `--- [Page X] ---` markers (`STATUS: PARSED & INDEXED WITH PAGE MARKERS`).
+   - **Stage 02 (P1 Revision Notes):** Generated complete 5-section notes (*Cache Memory & Memory Hierarchy Basics*), including Executive Overview, Topic-by-Topic Breakdown, Key Terminology & Definitions, High-Yield Takeaways, and Gaps. P1 did **not** invent numerical parameters absent from the source PDF (only `1–4 cycles`, `50–200 cycles`, and `3 C's` appeared, and Section 5 explicitly noted the absence of a quantitative AMAT example).
+   - **Stage 03 (P2 Practice Questions):** Generated 5 tiered questions (2 MCQs, 2 Short-Answer, 1 Conceptual/Application) with a separated `COMPLETE ANSWER KEY & EXPLANATIONS` tab. Both MCQs (`Q1 -> B`, `Q2 -> C`) matched their Part 1 options and explanations, and `Q3–Q5` AMAT calculations (`5.2 cycles`, `3.6 cycles`) were consistent.
+   - **Stage 04 (P3 Content Verification):** Completed with verdict **`PASS WITH WARNINGS`** (`10 VERIFIED CLAIMS`, `1 WARNINGS / GAPS`, `3 ERRORS / UNSUPPORTED`), confirming P3 continues to actively flag unsupported details and inconsistencies rather than rubber-stamping outputs.
+   - **Stage 05 (Study Pack Export):** Displayed `STAGE 05 STATUS: DISPATCH READY` and `COMPLETE BUNDLE READY` with all three parts (`READY`) and all five `.md` / `.txt` download buttons active.
+
+| Evaluation Stage | Status | Evidence / Notes |
+| :--- | :--- | :--- |
+| **Live App Startup (`https://lasthope.streamlit.app`)** | **Verified** | HTTP 200; Stage 01 UI rendered cleanly |
+| **Live 5-Stage Reproduction (`sample_lecture_cs301.pdf`)** | **Verified** | All 5 stages completed; 6 screenshots captured in `evidence/` |
+| **Formal Numerical Rubric Scoring** | **Qualitative Only** | Qualitative observations recorded above; no fabricated scores |
+
+### 9.4 Application Interface & Live Output Screenshots
+Genuine screenshots captured during the live browser reproduction on `https://lasthope.streamlit.app`:
+
+![Stage 01 — Document Intake Verified (sample_lecture_cs301.pdf)](evidence/intake_uploaded.png)
+
+![Stage 02 — Completed P1 Revision Notes](evidence/p1_revision_notes.png)
+
+![Stage 03 — Generated P2 Practice Questions (5 Questions)](evidence/p2_questions.png)
+
+![Stage 03 — P2 Complete Answer Key & Explanations](evidence/p2_answer_key.png)
+
+![Stage 04 — Completed P3 Content Verification Report (PASS WITH WARNINGS)](evidence/p3_verification.png)
+
+![Stage 05 — Study Pack Export Docket & Download Buttons](evidence/study_pack_export.png)
 
 ---
 
-## 7. Prompt Engineering and Iteration
+## 10. Prompt Engineering and Iteration
 
+### 10.1 Prompt Design Decisions
+- **P1 (Structured 5-Section Synthesis):** Enforces strict factual grounding, `[Page X]` citations, and explicit gap flagging (Section 5) so the model reports ambiguities rather than guessing.
+- **P2 (Exam-Mode Separation):** Separates Part 1 (Questions) from Part 2 (Answer Key & Explanations) to prevent spoiler leakage during self-testing, and scales question types (MCQ, Short-Answer, Applied).
+- **P3 (Source-Grounded Audit):** Uses low temperature (`0.1`) and explicit step-by-step arithmetic verification rules, marking unverifiable claims as `[MANUAL REVIEW REQUIRED]`.
+
+### 10.2 Documented Iteration History (From Repository Commits)
 1. **P1 Iteration (Token Budget & Chunking):**
-   - *Initial:* Single-pass `max_tokens=2500` truncated on 18-page (~3,918-word) lectures; reducing to `1200` caused Groq 413 errors when combined with full lecture input.
+   - *Earlier:* Single-pass `max_tokens=2500` truncated on an 18-page (3,888-word) lecture; reducing to `1200` triggered Groq 413 TPM errors when combined with full lecture input.
    - *Final:* Implemented `chunk_lecture_by_pages()` (~600 words/chunk) and deterministic `merge_p1_chunk_outputs()`, with `P1_DEFAULT_MAX_TOKENS = 8000` for single-chunk headroom.
 2. **P2 Iteration (Eliminating Input Duplication & Scaling Output):**
-   - *Initial:* Concatenated full raw lecture + P1 notes with no `max_tokens` (triggering 413 TPM errors at 8,781 tokens).
-   - *Final:* Made P1 notes the sole input source and introduced `calculate_p2_max_tokens()` (5$ightarrow$2000, 10$ightarrow$3500, 15$ightarrow$4500).
+   - *Earlier:* Concatenated full raw lecture + P1 notes with no `max_tokens` (triggering 413 TPM errors at 8,781 tokens).
+   - *Final:* Made P1 notes the sole input source and introduced `calculate_p2_max_tokens()` (5 → 2000, 10 → 3500, 15 → 4500).
 3. **P3 Iteration (Compact Evidence & Batching):**
-   - *Initial:* Sent raw lecture + full P1 + full P2 with default 4,096 output reservation (9,489–10,054 tokens > 8,000 TPM).
+   - *Earlier:* Sent raw lecture + full P1 + full P2 with default 4,096 output reservation (9,489–10,054 tokens > 8,000 TPM).
    - *Final:* Added `extract_evidence_payload()`, `streamline_p1_analysis_for_audit()`, `streamline_p2_questions_for_audit()`, `P3_DEFAULT_MAX_TOKENS = 2200`, and `split_p3_evidence_batches()` for oversized payloads.
 
 ---
 
-## 8. Deployment and Repository
+## 11. Responsible AI and Ethical Considerations
+
+- **Data Privacy & External Transmission:** Uploaded lecture PDFs/TXT files are transmitted to the external Groq Cloud API (`openai/gpt-oss-120b`) for inference. Users should not upload confidential, proprietary, or personally identifiable documents.
+- **Copyright & Permitted Use:** Users are responsible for ensuring they have permission to process copyrighted course slides or textbooks through third-party AI APIs.
+- **Hallucination & Answer-Key Risks:** Despite strict grounding prompts, LLMs can still misinterpret dense slides or produce flawed explanations. All generated notes and answer keys require **human verification** before high-stakes exam preparation.
+- **Same-Model Audit Limitation (P3):** P3 uses the **exact same underlying model** (`openai/gpt-oss-120b`) as P1 and P2, and relies partly on extracted source evidence. Therefore, P3 is a structured second-pass self-audit, **not** an independent-model verification.
+- **Extraction & OCR Limitations:** Scanned or image-only PDFs are rejected (`EmptyDocumentError`) because PyMuPDF only extracts embedded text layers; incomplete slide text can lead to incomplete notes.
+- **Credential & Secret Management:** API keys are stored in `.env` (excluded via `.gitignore`) or Streamlit Cloud Secrets and are never hardcoded or exposed in the UI.
+
+---
+
+## 12. Deployment and Repository
 
 - **GitHub Repository:** [https://github.com/hriday-thakur/LastHope](https://github.com/hriday-thakur/LastHope)
 - **Live Deployed App:** [https://lasthope.streamlit.app](https://lasthope.streamlit.app)
@@ -386,28 +482,38 @@ Genuine browser-verified screenshots captured during Milestone 2 live testing ar
   cp .env.example .env   # Add your GROQ_API_KEY
   streamlit run app.py
   ```
-- **Security:** `.env` and `.streamlit/secrets.toml` are excluded via `.gitignore`; `.env.example` contains placeholders only.
 
 ---
 
-## 9. Limitations and Future Scope
+## 13. Limitations and Future Scope
 
 - **Groq Free-Tier Rolling 8,000 TPM Window:** Running P1, P2, and P3 back-to-back within seconds on very large documents can still trigger rate-limit pauses.
 - **Text-Layer PDFs Only:** Scanned or image-only PDFs are rejected (`EmptyDocumentError`) because OCR is not integrated.
-- **Future Scope:** Integrating OCR (e.g., Tesseract) for scanned slides, adding exponential backoff/cooldown timers between stages, and supporting direct PDF export.
+- **Future Scope:** Integrating OCR (e.g., Tesseract) for scanned slides, adding exponential backoff/cooldown timers between stages, using a separate verifier model for P3, and supporting direct PDF export.
 
 ---
 
-## 10. Conclusion
+## 14. Conclusion
 
-LastHope successfully delivers an end-to-end, source-grounded lecture-to-revision workflow. By combining page-based chunking, dynamic token budgeting, compact audit evidence extraction, and strict truncation guards, the system transforms raw lecture materials into verified revision notes, practice assessments, and exportable study packs.
+LastHope delivers an end-to-end, source-grounded lecture-to-revision workflow. By combining page-based chunking, dynamic token budgeting, compact audit evidence extraction, and strict truncation guards, the system transforms raw lecture materials into structured revision notes, practice assessments, verification reports, and exportable study packs.
 
 ---
 
-## 11. Team Contributions
+## 15. Team Contributions
 
 | Member | Enrollment ID | Role & Contributions | Share |
 | :--- | :--- | :--- | :--- |
 | **Hriday Thakur** | `S24CSEU2000` | Architecture, P1 prompt, integration and deployment | 33.34% |
 | **Keshav Kumar** | `S24CSEU1998` | P2 prompt, question generation and testing | 33.33% |
 | **Rudransh Jiyala** | `S24CSEU2013` | P3 prompt, verification, export and documentation | 33.33% |
+
+---
+
+## 16. References and Tool Acknowledgements
+
+1. **Python 3.13 Documentation:** [https://docs.python.org/3/](https://docs.python.org/3/)
+2. **Streamlit Documentation:** [https://docs.streamlit.io/](https://docs.streamlit.io/)
+3. **Groq Cloud API Documentation:** [https://console.groq.com/docs/overview](https://console.groq.com/docs/overview)
+4. **PyMuPDF (`fitz`) Documentation:** [https://pymupdf.readthedocs.io/](https://pymupdf.readthedocs.io/)
+5. **python-dotenv Documentation:** [https://pypi.org/project/python-dotenv/](https://pypi.org/project/python-dotenv/)
+6. **GitHub & Streamlit Community Cloud:** [https://github.com/](https://github.com/) and [https://streamlit.io/cloud](https://streamlit.io/cloud)
