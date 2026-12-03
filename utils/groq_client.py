@@ -35,7 +35,16 @@ class ModelNotFoundError(GroqClientError):
 
 class RateLimitExceededError(GroqClientError):
     """Raised when API rate limits are exceeded."""
-    pass
+
+    def __init__(
+        self,
+        message: str,
+        retry_after: Optional[float] = None,
+        headers: Optional[dict] = None,
+    ):
+        super().__init__(message)
+        self.retry_after = retry_after
+        self.headers = headers or {}
 
 
 class NetworkConnectionError(GroqClientError):
@@ -194,8 +203,22 @@ def generate_response(
             f"Model '{target_model}' was not found or is not accessible on your Groq account."
         ) from e
     except groq.RateLimitError as e:
+        resp = getattr(e, "response", None)
+        raw_headers = dict(getattr(resp, "headers", {}) or {})
+        rl_headers = {
+            k.lower(): v for k, v in raw_headers.items()
+            if k.lower() == "retry-after" or k.lower().startswith("x-ratelimit-")
+        }
+        retry_after = None
+        if "retry-after" in rl_headers:
+            try:
+                retry_after = float(rl_headers["retry-after"])
+            except (TypeError, ValueError):
+                retry_after = None
         raise RateLimitExceededError(
-            f"Rate limit exceeded for model '{target_model}'. Please wait a moment before trying again."
+            f"Rate limit exceeded for model '{target_model}'. {e}",
+            retry_after=retry_after,
+            headers=rl_headers,
         ) from e
     except groq.APITimeoutError as e:
         raise APIRequestTimeoutError(

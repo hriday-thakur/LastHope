@@ -480,6 +480,61 @@ def test_chunk_permanent_truncation_after_max_subdivision():
     print("  [PASS] Permanent truncation after max subdivision depth kept Stage 03 disabled")
 
 
+def test_progress_callback_monotonic_and_retry_subdivision():
+    """Verify progress_callback emits monotonic updates across chunks, retries, and subdivisions."""
+    print("Testing progress_callback across chunks, retries, and subdivision...")
+    pages = [f"--- [Page {i}] ---\n" + ("word " * 260) for i in range(1, 5)]  # 4 chunks (> 800 words)
+    long_lecture = "\n\n".join(pages)
+    events = []
+
+    def cb(completed, total, msg):
+        assert 0 <= completed <= total, f"Out-of-bounds progress: {completed}/{total}"
+        if events:
+            assert completed >= events[-1][0], f"Non-monotonic progress: {completed} < {events[-1][0]}"
+        events.append((completed, total, msg))
+
+    with patch("prompts.lecture_analyzer.time.sleep"), \
+         patch("prompts.lecture_analyzer.generate_response") as mock_gen:
+        mock_gen.side_effect = [
+            MOCK_COMPLETE_P1_OUTPUT,  # Chunk 1 ok
+            RateLimitExceededError("429 on chunk 2"),  # Chunk 2 retry
+            OutputTruncatedError("Chunk 2 truncated", partial_content="p"),  # Chunk 2 subdivides
+            MOCK_COMPLETE_P1_OUTPUT,  # Sub 2a ok
+            MOCK_COMPLETE_P1_OUTPUT,  # Sub 2b ok
+            MOCK_COMPLETE_P1_OUTPUT,  # Chunk 3 ok
+            MOCK_COMPLETE_P1_OUTPUT,  # Chunk 4 ok
+        ]
+        merged = analyze_lecture(long_lecture, progress_callback=cb)
+        assert "## 1. Executive Overview" in merged
+        assert events[-1][0] == events[-1][1], "Final progress must reach 100%"
+        assert any("retrying" in m.lower() for _, _, m in events), "Expected retry progress message"
+        assert any("subdividing" in m.lower() for _, _, m in events), "Expected subdivision progress message"
+    print("  [PASS] progress_callback monotonic, retry, and subdivision updates verified")
+
+
+def test_retry_after_header_and_missing_header_backoff():
+    """Verify Retry-After header is respected and missing headers fall back to exponential backoff."""
+    print("Testing Retry-After header and missing-header fallback...")
+    pages = [f"--- [Page {i}] ---\n" + ("word " * 260) for i in range(1, 5)]
+    long_lecture = "\n\n".join(pages)
+    sleeps = []
+
+    with patch("prompts.lecture_analyzer.time.sleep", side_effect=lambda s: sleeps.append(s)), \
+         patch("prompts.lecture_analyzer.generate_response") as mock_gen:
+        mock_gen.side_effect = [
+            RateLimitExceededError("429", retry_after=22.0, headers={"retry-after": "22"}),
+            RateLimitExceededError("429 no headers"),  # missing headers -> backoff
+            MOCK_COMPLETE_P1_OUTPUT,
+            MOCK_COMPLETE_P1_OUTPUT,
+            MOCK_COMPLETE_P1_OUTPUT,
+            MOCK_COMPLETE_P1_OUTPUT,
+        ]
+        merged = analyze_lecture(long_lecture)
+        assert "## 1. Executive Overview" in merged
+        assert any(s >= 22.0 for s in sleeps), f"Expected sleep >= 22.0s for Retry-After, got {sleeps}"
+    print("  [PASS] Retry-After and missing-header backoff verified")
+
+
 def run_all_tests():
     print("=" * 65)
     print("RUNNING OFFLINE P1 LECTURE ANALYZER UNIT & REGRESSION TESTS")
@@ -501,6 +556,8 @@ def run_all_tests():
         test_rate_limit_exhausted_keeps_stage_03_disabled,
         test_chunk_subdivision_on_truncation_and_subchunk_rate_limit,
         test_chunk_permanent_truncation_after_max_subdivision,
+        test_progress_callback_monotonic_and_retry_subdivision,
+        test_retry_after_header_and_missing_header_backoff,
     ]
 
     all_passed = True

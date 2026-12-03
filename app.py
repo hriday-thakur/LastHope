@@ -288,13 +288,24 @@ with tab_analysis:
             analyze_clicked = st.button("🔍 GENERATE REVISION NOTES →", type="primary")
 
             if analyze_clicked:
+                progress_bar = st.progress(0)
+                status_placeholder = st.empty()
+
+                def _on_p1_progress(completed: int, total: int, message: str):
+                    pct = min(1.0, max(0.0, completed / max(1, total)))
+                    progress_bar.progress(pct)
+                    status_placeholder.caption(f"⏳ {message}")
+
                 try:
                     with st.spinner("PROCESSING: ANALYZING LECTURE NOTES & EXTRACTING CORE CONCEPTS..."):
                         p1_result = analyze_lecture(
                             st.session_state.parsed_doc.extracted_text,
                             max_tokens=P1_DEFAULT_MAX_TOKENS,
                             timeout=120.0,
+                            progress_callback=_on_p1_progress,
                         )
+                        progress_bar.progress(1.0)
+                        status_placeholder.empty()
                         st.session_state.p1_analysis = p1_result
                         st.session_state.p1_partial_content = None
                         st.session_state.p1_truncated_error = None
@@ -302,6 +313,8 @@ with tab_analysis:
                         st.session_state.p3_verification = None
                         st.rerun()
                 except OutputTruncatedError as e:
+                    progress_bar.empty()
+                    status_placeholder.empty()
                     st.session_state.p1_analysis = None
                     st.session_state.p1_partial_content = getattr(e, "partial_content", "") or ""
                     st.session_state.p1_truncated_error = str(e)
@@ -344,6 +357,8 @@ with tab_analysis:
                     st.session_state.p1_truncated_error = None
                     st.error(f"API ERROR: {e}")
                 except Exception as e:
+                    progress_bar.empty()
+                    status_placeholder.empty()
                     st.session_state.p1_partial_content = None
                     st.session_state.p1_truncated_error = None
                     st.error(f"UNEXPECTED ERROR: {type(e).__name__} - {e}")

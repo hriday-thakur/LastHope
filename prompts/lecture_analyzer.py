@@ -4,7 +4,8 @@ Analyzes extracted lecture notes/slides (PDF or TXT) and produces structured,
 page-attributed revision notes while strictly minimizing hallucinations.
 """
 
-from typing import List, Optional
+from typing import Callable, List, Optional
+import random
 import re
 import time
 from utils.groq_client import generate_response, OutputTruncatedError, RateLimitExceededError
@@ -322,6 +323,27 @@ def _split_chunk_in_half(chunk_text: str) -> List[str]:
     return [first_body, second_body]
 
 
+def _sleep_with_progress(
+    wait_seconds: float,
+    completed: int,
+    total: int,
+    reason: str,
+    progress_callback: Optional[Callable[[int, int, str], None]] = None,
+) -> None:
+    """Sleeps in bounded intervals while emitting periodic progress heartbeats."""
+    if wait_seconds <= 0:
+        return
+    if not progress_callback:
+        time.sleep(wait_seconds)
+        return
+    remaining = wait_seconds
+    while remaining > 0:
+        progress_callback(completed, total, f"{reason} ({remaining:.0f}s remaining)...")
+        step = min(5.0, remaining)
+        time.sleep(step)
+        remaining -= step
+
+
 def _analyze_chunk_with_recovery(
     chunk_text: str,
     model: Optional[str],
@@ -329,15 +351,22 @@ def _analyze_chunk_with_recovery(
     max_tokens: int,
     timeout: float,
     depth: int = 0,
+    chunk_idx: int = 1,
+    total_chunks: int = 1,
+    progress_callback: Optional[Callable[[int, int, str], None]] = None,
 ) -> List[str]:
     """
     Analyzes a single chunk with:
-    1. Rate-limit retry (bounded exponential backoff + Retry-After hint).
+    1. Rate-limit retry (bounded exponential backoff + Retry-After hint + periodic heartbeat).
     2. Adaptive subdivision on OutputTruncatedError up to P1_MAX_SUBDIVISION_DEPTH.
     """
     user_prompt = format_p1_user_prompt(chunk_text)
+    completed_base = max(0, chunk_idx - 1)
     for attempt in range(P1_MAX_RATE_LIMIT_RETRIES + 1):
         try:
+            if progress_callback:
+                label = f"Analyzing chunk {chunk_idx}/{total_chunks}" + (f" (depth {depth})" if depth > 0 else "")
+                progress_callback(completed_base, total_chunks, f"{label}...")
             res = generate_response(
                 system_prompt=P1_SYSTEM_PROMPT,
                 user_prompt=user_prompt,
@@ -350,16 +379,34 @@ def _analyze_chunk_with_recovery(
         except RateLimitExceededError as e:
             if attempt >= P1_MAX_RATE_LIMIT_RETRIES:
                 raise
-            hint = _parse_retry_after_seconds(str(e))
+            hint = getattr(e, "retry_after", None)
+            if hint is None:
+                hint = _parse_retry_after_seconds(str(e))
             backoff = min(P1_RETRY_BASE_DELAY_SECONDS * (2 ** attempt), P1_RETRY_MAX_DELAY_SECONDS)
-            wait_seconds = min(max(hint + 1.0, backoff) if hint is not None else backoff, P1_RETRY_MAX_DELAY_SECONDS)
-            time.sleep(wait_seconds)
+            jitter = random.uniform(0.5, 2.5)
+            wait_seconds = min(
+                (max(hint + 0.5, backoff) if hint is not None else backoff) + jitter,
+                P1_RETRY_MAX_DELAY_SECONDS,
+            )
+            _sleep_with_progress(
+                wait_seconds,
+                completed_base,
+                total_chunks,
+                f"Rate limit on chunk {chunk_idx}/{total_chunks}; retrying",
+                progress_callback,
+            )
         except OutputTruncatedError:
             if depth >= P1_MAX_SUBDIVISION_DEPTH:
                 raise
             subchunks = _split_chunk_in_half(chunk_text)
             if len(subchunks) < 2:
                 raise
+            if progress_callback:
+                progress_callback(
+                    completed_base,
+                    total_chunks,
+                    f"Chunk {chunk_idx}/{total_chunks} truncated; subdividing into 2 subchunks...",
+                )
             results: List[str] = []
             for sub_idx, sub in enumerate(subchunks):
                 if sub_idx > 0 and P1_INTER_CHUNK_DELAY_SECONDS > 0:
@@ -372,6 +419,9 @@ def _analyze_chunk_with_recovery(
                         max_tokens=max_tokens,
                         timeout=timeout,
                         depth=depth + 1,
+                        chunk_idx=chunk_idx,
+                        total_chunks=total_chunks,
+                        progress_callback=progress_callback,
                     )
                 )
             return results
@@ -385,6 +435,7 @@ def analyze_lecture(
     temperature: float = 0.2,
     max_tokens: int = P1_DEFAULT_MAX_TOKENS,
     timeout: float = 90.0,
+    progress_callback: Optional[Callable[[int, int, str], None]] = None,
 ) -> str:
     """
     Executes Prompt 1 (P1): Ingests extracted lecture text, applies P1 directives,
@@ -410,8 +461,10 @@ def analyze_lecture(
 
     word_count = len(lecture_text.split())
     if word_count <= P1_SINGLE_PASS_MAX_WORDS:
+        if progress_callback:
+            progress_callback(0, 1, "Analyzing lecture (single pass)...")
         user_prompt = format_p1_user_prompt(lecture_text)
-        return generate_response(
+        res = generate_response(
             system_prompt=P1_SYSTEM_PROMPT,
             user_prompt=user_prompt,
             model=model,
@@ -419,8 +472,12 @@ def analyze_lecture(
             max_tokens=max_tokens,
             timeout=timeout,
         )
+        if progress_callback:
+            progress_callback(1, 1, "Analysis complete.")
+        return res
 
     chunks = chunk_lecture_by_pages(lecture_text, target_words=P1_CHUNK_TARGET_WORDS)
+    total_chunks = len(chunks)
     chunk_outputs: List[str] = []
     for idx, chunk in enumerate(chunks):
         if idx > 0 and P1_INTER_CHUNK_DELAY_SECONDS > 0:
@@ -434,7 +491,14 @@ def analyze_lecture(
                 max_tokens=max_tokens,
                 timeout=timeout,
                 depth=0,
+                chunk_idx=idx + 1,
+                total_chunks=total_chunks,
+                progress_callback=progress_callback,
             )
         )
+        if progress_callback:
+            progress_callback(idx + 1, total_chunks, f"Completed chunk {idx + 1}/{total_chunks}.")
 
+    if progress_callback:
+        progress_callback(total_chunks, total_chunks, "Merging chunk outputs...")
     return merge_p1_chunk_outputs(chunk_outputs)
