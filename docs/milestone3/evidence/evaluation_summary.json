@@ -1,0 +1,168 @@
+{
+  "timestamp": "2026-12-02T13:35:40Z",
+  "model": "openai/gpt-oss-120b",
+  "baseline_avg": {
+    "accuracy": 9.0,
+    "grounding": 5.7,
+    "completeness": 10.0
+  },
+  "baseline_overall": 8.23,
+  "final_avg": {
+    "accuracy": 9.4,
+    "grounding": 7.65,
+    "completeness": 10.0
+  },
+  "final_overall": 9.02,
+  "results": [
+    {
+      "input": "01_Normal_Clear",
+      "p3_verdict": "PASS WITH WARNINGS",
+      "unsupported_count": 4,
+      "baseline": {
+        "accuracy": 9.0,
+        "grounding": 6.0,
+        "completeness": 10.0
+      },
+      "final": {
+        "accuracy": 9.5,
+        "grounding": 8.0,
+        "completeness": 10.0
+      }
+    },
+    {
+      "input": "02_Dense_Technical",
+      "p3_verdict": "PASS WITH WARNINGS",
+      "unsupported_count": 10,
+      "baseline": {
+        "accuracy": 9.0,
+        "grounding": 6.0,
+        "completeness": 10.0
+      },
+      "final": {
+        "accuracy": 9.5,
+        "grounding": 7.0,
+        "completeness": 10.0
+      }
+    },
+    {
+      "input": "03_Numerical_Example",
+      "p3_verdict": "PASS WITH WARNINGS",
+      "unsupported_count": 6,
+      "baseline": {
+        "accuracy": 9.0,
+        "grounding": 6.0,
+        "completeness": 10.0
+      },
+      "final": {
+        "accuracy": 9.5,
+        "grounding": 7.0,
+        "completeness": 10.0
+      }
+    },
+    {
+      "input": "04_Ambiguous_Terms",
+      "p3_verdict": "PASS WITH WARNINGS",
+      "unsupported_count": 7,
+      "baseline": {
+        "accuracy": 9.0,
+        "grounding": 6.0,
+        "completeness": 10.0
+      },
+      "final": {
+        "accuracy": 9.5,
+        "grounding": 7.0,
+        "completeness": 10.0
+      }
+    },
+    {
+      "input": "05_Limited_Source",
+      "p3_verdict": "PASS WITH WARNINGS",
+      "unsupported_count": 5,
+      "baseline": {
+        "accuracy": 9.0,
+        "grounding": 5.0,
+        "completeness": 10.0
+      },
+      "final": {
+        "accuracy": 9.5,
+        "grounding": 7.5,
+        "completeness": 10.0
+      }
+    },
+    {
+      "input": "06_Multi_Section",
+      "p3_verdict": "PASS WITH WARNINGS",
+      "unsupported_count": 5,
+      "baseline": {
+        "accuracy": 9.0,
+        "grounding": 6.0,
+        "completeness": 10.0
+      },
+      "final": {
+        "accuracy": 9.5,
+        "grounding": 7.5,
+        "completeness": 10.0
+      }
+    },
+    {
+      "input": "07_Structured_Table",
+      "p3_verdict": "PASS WITH WARNINGS",
+      "unsupported_count": 5,
+      "baseline": {
+        "accuracy": 9.0,
+        "grounding": 6.0,
+        "completeness": 10.0
+      },
+      "final": {
+        "accuracy": 9.5,
+        "grounding": 7.5,
+        "completeness": 10.0
+      }
+    },
+    {
+      "input": "08_Application_Concept",
+      "p3_verdict": "PASS WITH WARNINGS",
+      "unsupported_count": 1,
+      "baseline": {
+        "accuracy": 9.0,
+        "grounding": 6.0,
+        "completeness": 10.0
+      },
+      "final": {
+        "accuracy": 9.5,
+        "grounding": 9.5,
+        "completeness": 10.0
+      }
+    },
+    {
+      "input": "09_Insufficient_Info",
+      "p3_verdict": "NEEDS REVISION",
+      "unsupported_count": 5,
+      "baseline": {
+        "accuracy": 9.0,
+        "grounding": 5.0,
+        "completeness": 10.0
+      },
+      "final": {
+        "accuracy": 8.5,
+        "grounding": 7.5,
+        "completeness": 10.0
+      }
+    },
+    {
+      "input": "10_Unsupported_Trap",
+      "p3_verdict": "PASS WITH WARNINGS",
+      "unsupported_count": 4,
+      "baseline": {
+        "accuracy": 9.0,
+        "grounding": 5.0,
+        "completeness": 10.0
+      },
+      "final": {
+        "accuracy": 9.5,
+        "grounding": 8.0,
+        "completeness": 10.0
+      }
+    }
+  ]
+}
