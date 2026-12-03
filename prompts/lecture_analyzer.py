@@ -6,14 +6,20 @@ page-attributed revision notes while strictly minimizing hallucinations.
 
 from typing import List, Optional
 import re
-from utils.groq_client import generate_response
+import time
+from utils.groq_client import generate_response, OutputTruncatedError, RateLimitExceededError
 
 # -----------------------------------------------------------------------------
 # System Prompt: Defines Persona, Rules, Grounding, and Output Format
 # -----------------------------------------------------------------------------
-P1_DEFAULT_MAX_TOKENS = 8000
-P1_CHUNK_TARGET_WORDS = 600
+P1_DEFAULT_MAX_TOKENS = 2500
+P1_CHUNK_TARGET_WORDS = 280
 P1_SINGLE_PASS_MAX_WORDS = 800
+P1_INTER_CHUNK_DELAY_SECONDS = 2.0
+P1_MAX_RATE_LIMIT_RETRIES = 3
+P1_RETRY_BASE_DELAY_SECONDS = 15.0
+P1_RETRY_MAX_DELAY_SECONDS = 60.0
+P1_MAX_SUBDIVISION_DEPTH = 2
 
 P1_SYSTEM_PROMPT = """You are an expert academic lecture analyst and revision assistant.
 Your job is to analyze extracted lecture notes and slide decks to produce structured, accurate, and student-friendly revision notes.
@@ -262,7 +268,115 @@ def merge_p1_chunk_outputs(chunk_outputs: List[str]) -> str:
     else:
         parts.append("\n".join(sec5_bullets) if sec5_bullets else "- No genuine gaps or ambiguities identified in the source text.")
 
-    return "\n".join(parts).strip()
+    result = "\n".join(parts).strip()
+    # Normalize non-bracketed 'Source: Page X' into 'Source: [Page X]' without inventing pages
+    result = re.sub(r"(Source:\s*)Page\s+(\d+)", r"\1[Page \2]", result, flags=re.IGNORECASE)
+    return result
+
+
+def _parse_retry_after_seconds(error_message: str) -> Optional[float]:
+    """Extracts a suggested retry delay (in seconds) from Groq rate-limit messages if present."""
+    if not error_message:
+        return None
+    m = re.search(r"try again in\s+(\d+(?:\.\d+)?)\s*s", error_message, re.IGNORECASE)
+    if m:
+        return float(m.group(1))
+    m2 = re.search(r"retry[-_ ]after[:\s]+(\d+(?:\.\d+)?)", error_message, re.IGNORECASE)
+    if m2:
+        return float(m2.group(1))
+    return None
+
+
+def _split_chunk_in_half(chunk_text: str) -> List[str]:
+    """
+    Splits a truncated chunk into two smaller subchunks while preserving
+    `--- [Page X] ---` page markers on both halves.
+    """
+    text = chunk_text.strip()
+    page_splits = list(re.finditer(r"---\s*\[Page\s*(\d+)\]\s*---", text, re.IGNORECASE))
+
+    if len(page_splits) >= 2:
+        mid = len(page_splits) // 2
+        split_idx = page_splits[mid].start()
+        first = text[:split_idx].strip()
+        second = text[split_idx:].strip()
+        if first and second:
+            return [first, second]
+
+    # Single page or unpaged: preserve page header on both halves
+    header = ""
+    body = text
+    if page_splits:
+        header = page_splits[0].group(0).strip()
+        body = text[page_splits[0].end():].strip()
+
+    words = body.split()
+    if len(words) < 4:
+        return [text]
+
+    mid_w = len(words) // 2
+    first_body = " ".join(words[:mid_w]).strip()
+    second_body = " ".join(words[mid_w:]).strip()
+    if header:
+        return [f"{header}\n{first_body}", f"{header}\n{second_body}"]
+    return [first_body, second_body]
+
+
+def _analyze_chunk_with_recovery(
+    chunk_text: str,
+    model: Optional[str],
+    temperature: float,
+    max_tokens: int,
+    timeout: float,
+    depth: int = 0,
+) -> List[str]:
+    """
+    Analyzes a single chunk with:
+    1. Rate-limit retry (bounded exponential backoff + Retry-After hint).
+    2. Adaptive subdivision on OutputTruncatedError up to P1_MAX_SUBDIVISION_DEPTH.
+    """
+    user_prompt = format_p1_user_prompt(chunk_text)
+    for attempt in range(P1_MAX_RATE_LIMIT_RETRIES + 1):
+        try:
+            res = generate_response(
+                system_prompt=P1_SYSTEM_PROMPT,
+                user_prompt=user_prompt,
+                model=model,
+                temperature=temperature,
+                max_tokens=max_tokens,
+                timeout=timeout,
+            )
+            return [res]
+        except RateLimitExceededError as e:
+            if attempt >= P1_MAX_RATE_LIMIT_RETRIES:
+                raise
+            hint = _parse_retry_after_seconds(str(e))
+            backoff = min(P1_RETRY_BASE_DELAY_SECONDS * (2 ** attempt), P1_RETRY_MAX_DELAY_SECONDS)
+            wait_seconds = min(max(hint + 1.0, backoff) if hint is not None else backoff, P1_RETRY_MAX_DELAY_SECONDS)
+            time.sleep(wait_seconds)
+        except OutputTruncatedError:
+            if depth >= P1_MAX_SUBDIVISION_DEPTH:
+                raise
+            subchunks = _split_chunk_in_half(chunk_text)
+            if len(subchunks) < 2:
+                raise
+            results: List[str] = []
+            for sub_idx, sub in enumerate(subchunks):
+                if sub_idx > 0 and P1_INTER_CHUNK_DELAY_SECONDS > 0:
+                    time.sleep(P1_INTER_CHUNK_DELAY_SECONDS)
+                results.extend(
+                    _analyze_chunk_with_recovery(
+                        chunk_text=sub,
+                        model=model,
+                        temperature=temperature,
+                        max_tokens=max_tokens,
+                        timeout=timeout,
+                        depth=depth + 1,
+                    )
+                )
+            return results
+
+    raise RateLimitExceededError("Rate limit retries exhausted.")
 
 
 def analyze_lecture(
@@ -308,16 +422,19 @@ def analyze_lecture(
 
     chunks = chunk_lecture_by_pages(lecture_text, target_words=P1_CHUNK_TARGET_WORDS)
     chunk_outputs: List[str] = []
-    for chunk in chunks:
-        user_prompt = format_p1_user_prompt(chunk)
-        chunk_result = generate_response(
-            system_prompt=P1_SYSTEM_PROMPT,
-            user_prompt=user_prompt,
-            model=model,
-            temperature=temperature,
-            max_tokens=max_tokens,
-            timeout=timeout,
+    for idx, chunk in enumerate(chunks):
+        if idx > 0 and P1_INTER_CHUNK_DELAY_SECONDS > 0:
+            time.sleep(P1_INTER_CHUNK_DELAY_SECONDS)
+
+        chunk_outputs.extend(
+            _analyze_chunk_with_recovery(
+                chunk_text=chunk,
+                model=model,
+                temperature=temperature,
+                max_tokens=max_tokens,
+                timeout=timeout,
+                depth=0,
+            )
         )
-        chunk_outputs.append(chunk_result)
 
     return merge_p1_chunk_outputs(chunk_outputs)

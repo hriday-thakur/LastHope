@@ -21,11 +21,13 @@ from unittest.mock import patch, MagicMock
 from utils.groq_client import (
     GroqClientError,
     OutputTruncatedError,
+    RateLimitExceededError,
     generate_response,
 )
 from prompts.lecture_analyzer import (
     P1_DEFAULT_MAX_TOKENS,
     P1_CHUNK_TARGET_WORDS,
+    P1_MAX_RATE_LIMIT_RETRIES,
     P1_SYSTEM_PROMPT,
     P1_USER_PROMPT_TEMPLATE,
     chunk_lecture_by_pages,
@@ -105,18 +107,18 @@ MOCK_COMPLETE_P1_OUTPUT = """# 📚 Lecture Revision Notes: Cache Memory & Memor
 
 
 def test_p1_default_max_tokens():
-    """Verify that analyze_lecture passes max_tokens=8000 by default."""
-    print("Testing P1 default max_tokens=8000...")
+    """Verify that analyze_lecture passes max_tokens=2500 by default."""
+    print("Testing P1 default max_tokens=2500...")
     with patch("prompts.lecture_analyzer.generate_response") as mock_gen:
         mock_gen.return_value = MOCK_COMPLETE_P1_OUTPUT
         result = analyze_lecture(SAMPLE_LECTURE_TEXT)
 
         assert mock_gen.called, "generate_response was not called"
         call_kwargs = mock_gen.call_args[1]
-        assert call_kwargs.get("max_tokens") == 8000, f"Expected max_tokens=8000, got {call_kwargs.get('max_tokens')}"
-        assert P1_DEFAULT_MAX_TOKENS == 8000, f"Expected P1_DEFAULT_MAX_TOKENS=8000, got {P1_DEFAULT_MAX_TOKENS}"
+        assert call_kwargs.get("max_tokens") == 2500, f"Expected max_tokens=2500, got {call_kwargs.get('max_tokens')}"
+        assert P1_DEFAULT_MAX_TOKENS == 2500, f"Expected P1_DEFAULT_MAX_TOKENS=2500, got {P1_DEFAULT_MAX_TOKENS}"
         assert result == MOCK_COMPLETE_P1_OUTPUT
-    print("  [PASS] P1 passes max_tokens=8000 by default")
+    print("  [PASS] P1 passes max_tokens=2500 by default")
 
 
 def test_p1_max_tokens_override():
@@ -347,7 +349,8 @@ def test_long_18_page_lecture_chunking_and_merge():
             f"- No genuine gaps identified."
         )
 
-    with patch("prompts.lecture_analyzer.generate_response", side_effect=fake_generate) as mock_gen:
+    with patch("prompts.lecture_analyzer.time.sleep"), \
+         patch("prompts.lecture_analyzer.generate_response", side_effect=fake_generate) as mock_gen:
         merged = analyze_lecture(long_lecture)
         assert mock_gen.call_count == len(chunks)
         for call in mock_gen.call_args_list:
@@ -373,20 +376,108 @@ def test_chunk_failure_keeps_stage_03_disabled():
     pages = [f"--- [Page {i}] ---\n" + ("word " * 250) for i in range(1, 6)]
     long_lecture = "\n\n".join(pages)
 
-    with patch("prompts.lecture_analyzer.generate_response") as mock_gen:
+    with patch("prompts.lecture_analyzer.time.sleep"), \
+         patch("prompts.lecture_analyzer.generate_response") as mock_gen:
         mock_gen.side_effect = [
             "## 1. Executive Overview\n- Chunk 1 ok.",
-            OutputTruncatedError("Chunk 2 truncated", partial_content="Partial chunk 2"),
+            GroqClientError("Chunk 2 failed"),
         ]
         try:
             analyze_lecture(long_lecture)
-            assert False, "Expected OutputTruncatedError on chunk 2 failure"
-        except OutputTruncatedError as e:
+            assert False, "Expected GroqClientError on chunk 2 failure"
+        except GroqClientError as e:
             mock_session = {"p1_analysis": None, "p2_questions": None}
             stage_03_enabled = mock_session["p1_analysis"] is not None
             assert stage_03_enabled is False, "Stage 03 must stay disabled on chunk failure"
-            assert "Chunk 2 truncated" in str(e)
+            assert "Chunk 2 failed" in str(e)
     print("  [PASS] Chunk failure aborts cleanly and keeps Stage 03 disabled")
+
+
+def test_rate_limit_retry_and_resume_without_repeating_chunks():
+    """Verify temporary 429/TPM errors retry with backoff and resume without repeating completed chunks."""
+    print("Testing rate-limit retry and chunk resume...")
+    pages = [f"--- [Page {i}] ---\n" + ("word " * 350) for i in range(1, 4)]  # 3 chunks (~1,050 words)
+    long_lecture = "\n\n".join(pages)
+
+    with patch("prompts.lecture_analyzer.time.sleep") as mock_sleep, \
+         patch("prompts.lecture_analyzer.generate_response") as mock_gen:
+        mock_gen.side_effect = [
+            MOCK_COMPLETE_P1_OUTPUT,  # Chunk 1 ok
+            RateLimitExceededError("Rate limit exceeded. Please try again in 12.5s."),  # Chunk 2 temp fail
+            MOCK_COMPLETE_P1_OUTPUT,  # Chunk 2 retry ok
+            MOCK_COMPLETE_P1_OUTPUT,  # Chunk 3 ok
+        ]
+        merged = analyze_lecture(long_lecture)
+        assert mock_gen.call_count == 4, f"Expected 4 calls (no chunk 1 repeat), got {mock_gen.call_count}"
+        assert mock_sleep.called, "Expected time.sleep for pacing/backoff"
+        assert "## 1. Executive Overview" in merged
+    print("  [PASS] Rate-limit retry recovered without repeating completed chunks")
+
+
+def test_rate_limit_exhausted_keeps_stage_03_disabled():
+    """Verify retries stop after P1_MAX_RATE_LIMIT_RETRIES and Stage 03 stays disabled."""
+    print("Testing rate-limit retry exhaustion...")
+    pages = [f"--- [Page {i}] ---\n" + ("word " * 350) for i in range(1, 4)]
+    long_lecture = "\n\n".join(pages)
+
+    with patch("prompts.lecture_analyzer.time.sleep"), \
+         patch("prompts.lecture_analyzer.generate_response") as mock_gen:
+        mock_gen.side_effect = [MOCK_COMPLETE_P1_OUTPUT] + [
+            RateLimitExceededError("429 TPM limit exceeded")
+        ] * (P1_MAX_RATE_LIMIT_RETRIES + 2)
+        try:
+            analyze_lecture(long_lecture)
+            assert False, "Expected RateLimitExceededError after max retries"
+        except RateLimitExceededError:
+            # 1 call for Chunk 1 + (1 initial + P1_MAX_RATE_LIMIT_RETRIES) for Chunk 2
+            expected_calls = 1 + (1 + P1_MAX_RATE_LIMIT_RETRIES)
+            assert mock_gen.call_count == expected_calls, f"Expected {expected_calls} calls, got {mock_gen.call_count}"
+            mock_session = {"p1_analysis": None}
+            assert mock_session["p1_analysis"] is None, "Stage 03 must stay disabled"
+    print("  [PASS] Retries stopped at max limit and Stage 03 stayed disabled")
+
+
+def test_chunk_subdivision_on_truncation_and_subchunk_rate_limit():
+    """Verify truncated chunk subdivides, handles subchunk 429, retains completed chunks, and merges."""
+    print("Testing chunk subdivision on truncation and subchunk rate limit...")
+    pages = [f"--- [Page {i}] ---\n" + ("word " * 260) for i in range(1, 5)]  # > 800 words
+    long_lecture = "\n\n".join(pages)
+
+    with patch("prompts.lecture_analyzer.time.sleep"), \
+         patch("prompts.lecture_analyzer.generate_response") as mock_gen:
+        mock_gen.side_effect = [
+            MOCK_COMPLETE_P1_OUTPUT,  # Chunk 1 ok
+            OutputTruncatedError("Chunk 2 truncated", partial_content="partial"),  # Chunk 2 truncates -> splits into 2a, 2b
+            MOCK_COMPLETE_P1_OUTPUT,  # Subchunk 2a ok
+            RateLimitExceededError("429 on subchunk 2b"),  # Subchunk 2b temp 429
+            MOCK_COMPLETE_P1_OUTPUT,  # Subchunk 2b retry ok
+            MOCK_COMPLETE_P1_OUTPUT,  # Chunk 3 ok
+            MOCK_COMPLETE_P1_OUTPUT,  # Chunk 4 ok
+        ]
+        merged = analyze_lecture(long_lecture)
+        assert mock_gen.call_count == 7, f"Expected 7 calls, got {mock_gen.call_count}"
+        assert "## 1. Executive Overview" in merged
+        assert "## 5. Topics Needing Clarification & Potential Gaps" in merged
+        assert "[Page 1]" in merged
+    print("  [PASS] Truncated chunk subdivided, handled subchunk 429, and merged cleanly")
+
+
+def test_chunk_permanent_truncation_after_max_subdivision():
+    """Verify OutputTruncatedError raises after max subdivision depth and Stage 03 stays disabled."""
+    print("Testing permanent truncation after max subdivision depth...")
+    pages = [f"--- [Page {i}] ---\n" + ("word " * 260) for i in range(1, 5)]
+    long_lecture = "\n\n".join(pages)
+
+    with patch("prompts.lecture_analyzer.time.sleep"), \
+         patch("prompts.lecture_analyzer.generate_response") as mock_gen:
+        mock_gen.side_effect = OutputTruncatedError("Always truncated", partial_content="partial")
+        try:
+            analyze_lecture(long_lecture)
+            assert False, "Expected OutputTruncatedError after max subdivision depth"
+        except OutputTruncatedError:
+            mock_session = {"p1_analysis": None}
+            assert mock_session["p1_analysis"] is None, "Stage 03 must stay disabled"
+    print("  [PASS] Permanent truncation after max subdivision depth kept Stage 03 disabled")
 
 
 def run_all_tests():
@@ -406,6 +497,10 @@ def run_all_tests():
         test_empty_lecture_input_validation,
         test_long_18_page_lecture_chunking_and_merge,
         test_chunk_failure_keeps_stage_03_disabled,
+        test_rate_limit_retry_and_resume_without_repeating_chunks,
+        test_rate_limit_exhausted_keeps_stage_03_disabled,
+        test_chunk_subdivision_on_truncation_and_subchunk_rate_limit,
+        test_chunk_permanent_truncation_after_max_subdivision,
     ]
 
     all_passed = True

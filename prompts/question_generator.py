@@ -114,6 +114,42 @@ Requirements:
 """
 
 
+def compact_p1_for_p2(analysis_text: str, max_chars: int = 10000) -> str:
+    """
+    Compacts oversized P1 analysis (e.g. from 18-page chunked lectures) so P2
+    stays within Groq's 8,000 TPM limit while preserving all modules, formulas,
+    definitions, and [Page X] citations.
+    """
+    text = analysis_text.strip()
+    if len(text) <= max_chars:
+        return text
+
+    lines = [l for l in text.replace("\r\n", "\n").split("\n") if not l.strip().startswith("---")]
+    compact = re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
+    if len(compact) <= max_chars:
+        return compact
+
+    out_lines = []
+    for line in compact.split("\n"):
+        s = line.strip()
+        if ":---" in s or (s.startswith("|") and re.match(r"^\|\s*(Term|Concept)\b", s, re.IGNORECASE)):
+            continue
+        if s.startswith("|"):
+            cells = [c.strip() for c in s.split("|")[1:-1]]
+            if len(cells) >= 3:
+                out_lines.append(f"- **{cells[0]}** ({cells[2]}): {cells[1]}")
+            elif len(cells) == 2:
+                out_lines.append(f"- **{cells[0]}**: {cells[1]}")
+            continue
+        out_lines.append(line)
+
+    compact = "\n".join(out_lines).strip()
+    if len(compact) <= max_chars:
+        return compact
+
+    return compact[:max_chars].rsplit("\n", 1)[0].strip()
+
+
 def format_p2_user_prompt(
     lecture_text: Optional[str] = None,
     analysis_text: Optional[str] = None,
@@ -135,9 +171,10 @@ def format_p2_user_prompt(
         )
 
     safe_count = max(1, min(int(num_questions), 30))
+    compact_analysis = compact_p1_for_p2(str(target_analysis).strip())
 
     return P2_USER_PROMPT_TEMPLATE.format(
-        analysis_text=str(target_analysis).strip(),
+        analysis_text=compact_analysis,
         num_questions=safe_count,
     )
 

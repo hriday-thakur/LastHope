@@ -170,7 +170,7 @@ def run_workflow_test():
         p1_notes = analyze_lecture(parsed.extracted_text, timeout=90.0)
         assert mock_gen_p1.called
         kwargs = mock_gen_p1.call_args[1]
-        assert kwargs.get("max_tokens") == 8000, "P1 must pass max_tokens=8000"
+        assert kwargs.get("max_tokens") == 2500, "P1 must pass max_tokens=2500"
 
     print(f" -> P1 Analysis received ({len(p1_notes)} characters)")
     assert "Executive Overview" in p1_notes
